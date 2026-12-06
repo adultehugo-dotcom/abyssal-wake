@@ -1,0 +1,15 @@
+# Rust / Cargo build artifacts
+target/
+**/*.rs.bk
+
+# WebAssembly generated bundle (rebuildable via ./build_web.sh)
+web/pkg/
+web/assets
+
+# OS / Editor files
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.vscode/
+.idea/

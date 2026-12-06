@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ABYSSAL WAKE — Exploration & Exploitation Marine (Bevy Rust)</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #060b10;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      color: #d8e6ee;
+      user-select: none;
+    }
+    canvas {
+      display: block;
+      width: 100vw !important;
+      height: 100vh !important;
+      outline: none;
+    }
+    #boot-overlay {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      background: radial-gradient(circle at center, #0d1c26 0%, #05090d 100%);
+      z-index: 20;
+      transition: opacity 0.55s ease;
+    }
+    #boot-overlay.hidden {
+      opacity: 0;
+      pointer-events: none;
+    }
+    .title {
+      font-size: 1.8rem;
+      letter-spacing: 0.22em;
+      font-weight: 700;
+      color: #79d5e8;
+      margin-bottom: 0.5rem;
+    }
+    .sub {
+      font-size: 0.92rem;
+      color: #93aebd;
+      margin-bottom: 1.5rem;
+    }
+    .spinner {
+      width: 38px;
+      height: 38px;
+      border: 3px solid rgba(121, 213, 232, 0.2);
+      border-top-color: #79d5e8;
+      border-radius: 50%;
+      animation: spin 0.9s linear infinite;
+    }
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+  </style>
+</head>
+<body>
+  <div id="boot-overlay">
+    <div class="title">ABYSSAL WAKE</div>
+    <div class="sub">Initialisation du moteur Bevy (Rust + WGPU + Rapier3D SIMD)...</div>
+    <div class="spinner"></div>
+  </div>
+
+  <script type="module">
+    import init from './pkg/abyssal_wake.js';
+
+    const overlay = document.getElementById('boot-overlay');
+    window.addEventListener('keydown', (e) => {
+      if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
+        e.preventDefault();
+      }
+    }, { passive: false });
+
+    init()
+      .catch((err) => {
+        // Bevy's Winit control-flow throws a harmless control-flow exception string on startup in WASM
+        if (!String(err).includes("Using exceptions for control flow")) {
+          console.error("WASM init error:", err);
+        }
+      })
+      .finally(() => {
+        setTimeout(() => overlay.classList.add('hidden'), 400);
+      });
+  </script>
+</body>
+</html>

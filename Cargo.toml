@@ -1,0 +1,56 @@
+[package]
+name = "abyssal_wake"
+version = "0.1.0"
+edition = "2024"
+description = "Realistic Marine Exploration, Deep-Sea Exploitation & Thalassophobic Survival Game in Bevy (Rust + WGPU + Rapier3D)"
+
+[dependencies]
+bevy = { version = "0.20.1", default-features = false, features = [
+    "default_app",
+    "std",
+    "bevy_winit",
+    "default_font",
+    "multi_threaded",
+    "webgl2",
+    "x11",
+    "wayland",
+    "3d_bevy_render",
+    "scene",
+    "ui_api",
+    "ui_bevy_render",
+    "bevy_audio",
+    "vorbis",
+    "wav",
+    "png",
+    "jpeg",
+    "ktx2",
+    "zstd_rust",
+    "tonemapping_luts",
+    "hdr",
+] }
+rapier3d = "0.36.1"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = { version = "0.2", features = ["js"] }
+getrandom_04 = { package = "getrandom", version = "0.4", features = ["wasm_js"] }
+wasm-bindgen = "0.2"
+web-sys = { version = "0.3", features = ["Window", "Document", "HtmlCanvasElement"] }
+
+# High-performance optimization for dependencies even in dev mode so Bevy + Rapier3D run at 60+ FPS!
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+
+[profile.web-fast]
+inherits = "release"
+opt-level = 2
+lto = false
+codegen-units = 16
+strip = "symbols"
