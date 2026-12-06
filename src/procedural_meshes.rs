@@ -43,9 +43,10 @@ pub struct ProceduralAssetsPlugin;
 
 impl Plugin for ProceduralAssetsPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<ExternalPropsLoaded>()
-            .add_systems(PreStartup, init_procedural_palette)
-            .add_systems(Update, toggle_external_island_props);
+        app.init_resource::<ExternalPropsLoaded>().add_systems(
+            Update,
+            toggle_external_island_props.run_if(crate::loading::is_game_ready),
+        );
     }
 }
 
@@ -80,7 +81,7 @@ where
     img
 }
 
-fn init_procedural_palette(
+pub(crate) fn init_procedural_palette(
     mut commands: Commands,
     mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<StandardMaterial>>,

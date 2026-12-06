@@ -79,27 +79,19 @@ impl Plugin for MarineEntitiesPlugin {
             densities: [1.0, 1.0, 1.0, 1.0],
         })
         .add_systems(
-            Startup,
-            (
-                spawn_fish_schools,
-                spawn_sea_turtles,
-                spawn_aerial_entities,
-                spawn_loch_ness_leviathan,
-            ),
-        )
-        .add_systems(
             Update,
             (
                 update_fish_boids_and_trawl,
                 update_sea_turtles,
                 update_aerial_entities,
                 update_leviathan_ai_and_segments,
-            ),
+            )
+                .run_if(crate::loading::is_game_ready),
         );
     }
 }
 
-fn spawn_fish_schools(mut commands: Commands, palette: Res<ProceduralPalette>, schools: Res<FishSchoolsState>) {
+pub(crate) fn spawn_fish_schools(mut commands: Commands, palette: Res<ProceduralPalette>, schools: Res<FishSchoolsState>) {
     // 144 3D pelagic fish across 4 cohesive schools (lightweight shared Mesh & StandardMaterial batching!)
     for school_id in 0..4 {
         let center = schools.centers[school_id];
@@ -123,7 +115,7 @@ fn spawn_fish_schools(mut commands: Commands, palette: Res<ProceduralPalette>, s
     }
 }
 
-fn spawn_sea_turtles(
+pub(crate) fn spawn_sea_turtles(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     palette: Res<ProceduralPalette>,
@@ -206,7 +198,7 @@ fn spawn_sea_turtles(
     }
 }
 
-fn spawn_aerial_entities(
+pub(crate) fn spawn_aerial_entities(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     palette: Res<ProceduralPalette>,
@@ -306,7 +298,7 @@ fn spawn_aerial_entities(
     }
 }
 
-fn spawn_loch_ness_leviathan(
+pub(crate) fn spawn_loch_ness_leviathan(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     palette: Res<ProceduralPalette>,

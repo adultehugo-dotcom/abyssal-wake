@@ -9,6 +9,9 @@ use crate::{
 };
 
 #[derive(Component)]
+pub struct MarineHudRoot;
+
+#[derive(Component)]
 pub struct TelemetryText;
 
 #[derive(Component)]
@@ -29,15 +32,17 @@ pub struct MarineHudPlugin;
 
 impl Plugin for MarineHudPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, spawn_marine_hud)
-            .add_systems(Update, update_marine_hud_and_sonar);
+        app.add_systems(
+            Update,
+            update_marine_hud_and_sonar.run_if(crate::loading::is_game_ready),
+        );
     }
 }
 
 const SONAR_SIZE_PX: f32 = 136.0;
 const SONAR_RANGE_M: f32 = 210.0;
 
-fn spawn_marine_hud(mut commands: Commands, asset_server: Res<AssetServer>) {
+pub(crate) fn spawn_marine_hud(mut commands: Commands, asset_server: Res<AssetServer>) {
     let ui_font: Handle<Font> = asset_server.load("fonts/DejaVuSans.ttf");
     let make_font = |sz: f32| TextFont {
         font: ui_font.clone().into(),
@@ -46,13 +51,17 @@ fn spawn_marine_hud(mut commands: Commands, asset_server: Res<AssetServer>) {
     };
 
     commands
-        .spawn(Node {
-            width: Val::Percent(100.0),
-            height: Val::Percent(100.0),
-            justify_content: JustifyContent::SpaceBetween,
-            padding: UiRect::all(Val::Px(10.0)),
-            ..default()
-        })
+        .spawn((
+            Node {
+                width: Val::Percent(100.0),
+                height: Val::Percent(100.0),
+                justify_content: JustifyContent::SpaceBetween,
+                padding: UiRect::all(Val::Px(10.0)),
+                ..default()
+            },
+            Visibility::Hidden,
+            MarineHudRoot,
+        ))
         .with_children(|root| {
             // Left column: Sleek Compact Navigation & Exploitation Telemetry
             root.spawn((

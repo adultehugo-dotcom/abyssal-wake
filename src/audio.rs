@@ -26,6 +26,42 @@ pub struct MarineAudioBank {
     pub dark_drone: Handle<AudioSource>,
 }
 
+impl MarineAudioBank {
+    pub fn load_all(asset_server: &AssetServer) -> Self {
+        Self {
+            waves_calm: asset_server.load("audio/ocean_waves_calm.ogg"),
+            storm_wind: asset_server.load("audio/ocean_storm_wind.ogg"),
+            thunder: asset_server.load("audio/thunder_distant.ogg"),
+            engine_loop: asset_server.load("audio/boat_engine_loop.ogg"),
+            hull_creak: asset_server.load("audio/hull_creak.ogg"),
+            sonar_ping: asset_server.load("audio/sonar_ping.ogg"),
+            winch_mech: asset_server.load("audio/winch_mechanism.ogg"),
+            foghorn: asset_server.load("audio/foghorn_distant.ogg"),
+            deep_anomaly: asset_server.load("audio/deep_sea_anomaly.ogg"),
+            leviathan_roar: asset_server.load("audio/leviathan_roar.ogg"),
+            seagulls: asset_server.load("audio/seagulls_ambient.ogg"),
+            dark_drone: asset_server.load("audio/dark_ambient_drone.ogg"),
+        }
+    }
+
+    pub fn all_handles(&self) -> [&Handle<AudioSource>; 12] {
+        [
+            &self.waves_calm,
+            &self.storm_wind,
+            &self.thunder,
+            &self.engine_loop,
+            &self.hull_creak,
+            &self.sonar_ping,
+            &self.winch_mech,
+            &self.foghorn,
+            &self.deep_anomaly,
+            &self.leviathan_roar,
+            &self.seagulls,
+            &self.dark_drone,
+        ]
+    }
+}
+
 #[derive(Component, Clone, Copy)]
 pub enum LoopingStem {
     CalmWaves,
@@ -48,9 +84,10 @@ pub struct SpatialAudioAtmospherePlugin;
 
 impl Plugin for SpatialAudioAtmospherePlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<AudioCooldowns>()
-            .add_systems(Startup, setup_marine_audio_stems)
-            .add_systems(Update, update_dynamic_marine_audio);
+        app.init_resource::<AudioCooldowns>().add_systems(
+            Update,
+            update_dynamic_marine_audio.run_if(crate::loading::is_game_ready),
+        );
     }
 }
 
@@ -67,44 +104,44 @@ impl SpatialAudioAtmospherePlugin {
     }
 }
 
-fn setup_marine_audio_stems(mut commands: Commands, asset_server: Res<AssetServer>) {
-    let bank = MarineAudioBank {
-        waves_calm: asset_server.load("audio/ocean_waves_calm.ogg"),
-        storm_wind: asset_server.load("audio/ocean_storm_wind.ogg"),
-        thunder: asset_server.load("audio/thunder_distant.ogg"),
-        engine_loop: asset_server.load("audio/boat_engine_loop.ogg"),
-        hull_creak: asset_server.load("audio/hull_creak.ogg"),
-        sonar_ping: asset_server.load("audio/sonar_ping.ogg"),
-        winch_mech: asset_server.load("audio/winch_mechanism.ogg"),
-        foghorn: asset_server.load("audio/foghorn_distant.ogg"),
-        deep_anomaly: asset_server.load("audio/deep_sea_anomaly.ogg"),
-        leviathan_roar: asset_server.load("audio/leviathan_roar.ogg"),
-        seagulls: asset_server.load("audio/seagulls_ambient.ogg"),
-        dark_drone: asset_server.load("audio/dark_ambient_drone.ogg"),
+pub(crate) fn setup_marine_audio_stems(
+    mut commands: Commands,
+    asset_server: Res<AssetServer>,
+    existing_bank: Option<Res<MarineAudioBank>>,
+) {
+    let owned_bank;
+    let bank: &MarineAudioBank = if let Some(ref b) = existing_bank {
+        b
+    } else {
+        owned_bank = MarineAudioBank::load_all(&asset_server);
+        &owned_bank
     };
 
     let stems = [
-        (LoopingStem::CalmWaves, bank.waves_calm.clone(), 0.42),
-        (LoopingStem::StormWind, bank.storm_wind.clone(), 0.12),
-        (LoopingStem::BoatEngine, bank.engine_loop.clone(), 0.18),
-        (LoopingStem::DarkDrone, bank.dark_drone.clone(), 0.22),
-        (LoopingStem::Seagulls, bank.seagulls.clone(), 0.14),
-        (LoopingStem::DeepHydrophone, bank.deep_anomaly.clone(), 0.0),
+        (LoopingStem::CalmWaves, bank.waves_calm.clone()),
+        (LoopingStem::StormWind, bank.storm_wind.clone()),
+        (LoopingStem::BoatEngine, bank.engine_loop.clone()),
+        (LoopingStem::DarkDrone, bank.dark_drone.clone()),
+        (LoopingStem::Seagulls, bank.seagulls.clone()),
+        (LoopingStem::DeepHydrophone, bank.deep_anomaly.clone()),
     ];
 
-    for (kind, handle, init_vol) in stems {
+    // Start stems muted during loading; update_dynamic_marine_audio engages exact volumes once ready
+    for (kind, handle) in stems {
         commands.spawn((
             AudioPlayer::new(handle),
             PlaybackSettings {
                 mode: PlaybackMode::Loop,
-                volume: Volume::Linear(init_vol),
+                volume: Volume::Linear(0.0),
                 ..default()
             },
             kind,
         ));
     }
 
-    commands.insert_resource(bank);
+    if existing_bank.is_none() {
+        commands.insert_resource(MarineAudioBank::load_all(&asset_server));
+    }
 }
 
 fn update_dynamic_marine_audio(

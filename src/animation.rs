@@ -243,7 +243,9 @@ impl Plugin for HybridAnimationPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(
             FixedUpdate,
-            step_sailor_active_ragdoll_and_ik.after(crate::physics:: PhysicsWorldPlugin::step_label()),
+            step_sailor_active_ragdoll_and_ik
+                .after(crate::physics::PhysicsWorldPlugin::step_label())
+                .run_if(crate::loading::is_game_ready),
         );
     }
 }

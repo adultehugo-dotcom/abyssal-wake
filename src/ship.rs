@@ -91,22 +91,21 @@ pub struct ShipAndExploitationPlugin;
 
 impl Plugin for ShipAndExploitationPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<ExploitationLedger>()
-            .add_systems(Startup, (spawn_trawler_ship, spawn_island_pier_and_lighthouse))
-            .add_systems(
-                Update,
-                (
-                    update_ship_exploitation_and_instruments,
-                    animate_lighthouse_and_draw_cables,
-                ),
-            );
+        app.init_resource::<ExploitationLedger>().add_systems(
+            Update,
+            (
+                update_ship_exploitation_and_instruments,
+                animate_lighthouse_and_draw_cables,
+            )
+                .run_if(crate::loading::is_game_ready),
+        );
     }
 }
 
 /// Local height of the walkable ship deck (`y = 0.74` on main deck).
 pub const SHIP_DECK_Y: f32 = 0.74;
 
-fn spawn_trawler_ship(
+pub(crate) fn spawn_trawler_ship(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     palette: Res<ProceduralPalette>,
@@ -277,7 +276,7 @@ fn spawn_trawler_ship(
     });
 }
 
-fn spawn_island_pier_and_lighthouse(
+pub(crate) fn spawn_island_pier_and_lighthouse(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     palette: Res<ProceduralPalette>,

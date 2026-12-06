@@ -70,19 +70,19 @@ impl Plugin for OceanWeatherPlugin {
             })
             .insert_resource(ClearColor(Color::srgb(0.05, 0.08, 0.12)))
             .add_plugins(MaterialPlugin::<OceanMaterial>::default())
-            .add_systems(Startup, setup_ocean_and_sky)
+            .add_systems(Update, sync_ocean_shader_and_clipmap)
             .add_systems(
                 Update,
                 (
                     update_weather_and_lightning,
-                    sync_ocean_shader_and_clipmap,
                     render_storm_rain_and_lightning,
-                ),
+                )
+                    .run_if(crate::loading::is_game_ready),
             );
     }
 }
 
-fn setup_ocean_and_sky(
+pub(crate) fn setup_ocean_and_sky(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut ocean_materials: ResMut<Assets<OceanMaterial>>,

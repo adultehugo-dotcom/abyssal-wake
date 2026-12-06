@@ -2,6 +2,7 @@ mod animation;
 mod audio;
 mod entities;
 mod hud;
+mod loading;
 mod ocean;
 mod physics;
 mod player;
@@ -19,6 +20,7 @@ use animation::HybridAnimationPlugin;
 use audio::SpatialAudioAtmospherePlugin;
 use entities::MarineEntitiesPlugin;
 use hud::MarineHudPlugin;
+use loading::GameLoadingPlugin;
 use ocean::OceanWeatherPlugin;
 use physics::PhysicsWorldPlugin;
 use player::PlayerCameraPlugin;
@@ -50,6 +52,7 @@ fn main() {
         // Deterministic 60 Hz FixedUpdate for Rapier3D Buoyancy, IK, Inertialization & Active Ragdoll
         .insert_resource(Time::<Fixed>::from_hz(60.0))
         .add_plugins((
+            GameLoadingPlugin,
             ProceduralAssetsPlugin,
             OceanWeatherPlugin,
             PhysicsWorldPlugin,

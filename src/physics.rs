@@ -51,15 +51,16 @@ pub struct PhysicsWorldPlugin;
 impl Plugin for PhysicsWorldPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(PhysicalShockQueue::default())
-            .add_systems(Startup, init_rapier_marine_world)
             .add_systems(
                 FixedUpdate,
-                step_ship_hydrodynamics_and_rapier.in_set(crate::animation::PhysicsStepSet),
+                step_ship_hydrodynamics_and_rapier
+                    .in_set(crate::animation::PhysicsStepSet)
+                    .run_if(crate::loading::is_game_ready),
             );
     }
 }
 
-fn init_rapier_marine_world(mut commands: Commands) {
+pub(crate) fn init_rapier_marine_world(mut commands: Commands) {
     let mut world = PhysicsWorld::default();
     world.gravity = Vector::new(0.0, -9.81, 0.0);
     world.integration_parameters.dt = 1.0 / 60.0;

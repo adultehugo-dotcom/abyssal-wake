@@ -53,19 +53,19 @@ pub struct PlayerCameraPlugin;
 
 impl Plugin for PlayerCameraPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, spawn_sailor_and_camera)
-            .add_systems(
-                Update,
-                (
-                    handle_sailor_and_helm_controls,
-                    update_marine_camera_transform,
-                )
-                    .chain(),
-            );
+        app.add_systems(
+            Update,
+            (
+                handle_sailor_and_helm_controls,
+                update_marine_camera_transform,
+            )
+                .chain()
+                .run_if(crate::loading::is_game_ready),
+        );
     }
 }
 
-fn spawn_sailor_and_camera(
+pub(crate) fn spawn_sailor_and_camera(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     palette: Res<ProceduralPalette>,
