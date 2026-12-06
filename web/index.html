@@ -526,268 +526,303 @@
     </div>
   </main>
 
-  <script type="module">
-    import init from './pkg/abyssal_wake.js';
+  <script>
+    (function () {
+      const INITIAL_CHECKS = [
+        { id: 'engine_gpu', label: 'Moteur WebGL2 / WGPU & WASM', status: 'active', detail: 'Diagnostic GPU & environnement…' },
+        { id: 'procedural_pbr', label: 'Textures PBR & Maillages Procéduraux', status: 'pending', detail: 'En attente' },
+        { id: 'ocean_shader', label: 'Océan Gerstner & Shader WESL', status: 'pending', detail: 'En attente' },
+        { id: 'rapier_physics', label: 'Physique Rapier3D SIMD & Bathymétrie', status: 'pending', detail: 'En attente' },
+        { id: 'ship_island', label: 'Chalutier Nautilus IV & Île du Phare', status: 'pending', detail: 'En attente' },
+        { id: 'sailor_camera', label: 'Marin (IK / Active Ragdoll) & Caméra 3D', status: 'pending', detail: 'En attente' },
+        { id: 'marine_fauna', label: 'Écosystème Pélagique & Léviathan Abyssal', status: 'pending', detail: 'En attente' },
+        { id: 'audio_hud_sonar', label: 'Audio Spatial 3D (12 pistes) & Sonar HUD', status: 'pending', detail: 'En attente' },
+      ];
 
-    const INITIAL_CHECKS = [
-      { id: 'engine_gpu', label: 'Moteur WebGL2 / WGPU & WASM', status: 'active', detail: 'Diagnostic GPU & téléchargement…' },
-      { id: 'procedural_pbr', label: 'Textures PBR & Maillages Procéduraux', status: 'pending', detail: 'En attente' },
-      { id: 'ocean_shader', label: 'Océan Gerstner & Shader WESL', status: 'pending', detail: 'En attente' },
-      { id: 'rapier_physics', label: 'Physique Rapier3D SIMD & Bathymétrie', status: 'pending', detail: 'En attente' },
-      { id: 'ship_island', label: 'Chalutier Nautilus IV & Île du Phare', status: 'pending', detail: 'En attente' },
-      { id: 'sailor_camera', label: 'Marin (IK / Active Ragdoll) & Caméra 3D', status: 'pending', detail: 'En attente' },
-      { id: 'marine_fauna', label: 'Écosystème Pélagique & Léviathan Abyssal', status: 'pending', detail: 'En attente' },
-      { id: 'audio_hud_sonar', label: 'Audio Spatial 3D (12 pistes) & Sonar HUD', status: 'pending', detail: 'En attente' },
-    ];
+      const overlayEl = document.getElementById('boot-overlay');
+      const phaseBadgeEl = document.getElementById('boot-phase-badge');
+      const pctEl = document.getElementById('boot-progress-pct');
+      const transferMetaEl = document.getElementById('boot-transfer-meta');
+      const etaEl = document.getElementById('boot-eta-value');
+      const elapsedEl = document.getElementById('boot-elapsed-value');
+      const fillEl = document.getElementById('boot-progress-fill');
+      const ariaBarEl = document.getElementById('boot-progressbar-aria');
+      const liveIndEl = document.getElementById('boot-live-indicator');
+      const liveTextEl = document.getElementById('boot-live-status-text');
+      const actionsListEl = document.getElementById('boot-active-actions-list');
+      const actionLineEls = [
+        document.getElementById('action-line-0'),
+        document.getElementById('action-line-1'),
+        document.getElementById('action-line-2'),
+      ];
+      const checksCounterEl = document.getElementById('boot-checks-counter');
+      const checksGridEl = document.getElementById('boot-checks-grid');
 
-    const overlayEl = document.getElementById('boot-overlay');
-    const phaseBadgeEl = document.getElementById('boot-phase-badge');
-    const pctEl = document.getElementById('boot-progress-pct');
-    const transferMetaEl = document.getElementById('boot-transfer-meta');
-    const etaEl = document.getElementById('boot-eta-value');
-    const elapsedEl = document.getElementById('boot-elapsed-value');
-    const fillEl = document.getElementById('boot-progress-fill');
-    const ariaBarEl = document.getElementById('boot-progressbar-aria');
-    const liveIndEl = document.getElementById('boot-live-indicator');
-    const liveTextEl = document.getElementById('boot-live-status-text');
-    const actionsListEl = document.getElementById('boot-active-actions-list');
-    const actionLineEls = [
-      document.getElementById('action-line-0'),
-      document.getElementById('action-line-1'),
-      document.getElementById('action-line-2'),
-    ];
-    const checksCounterEl = document.getElementById('boot-checks-counter');
-    const checksGridEl = document.getElementById('boot-checks-grid');
-
-    // Build check cards DOM
-    const checkDomMap = new Map();
-    for (const item of INITIAL_CHECKS) {
-      const card = document.createElement('div');
-      card.className = 'check-card';
-      card.id = `check-card-${item.id}`;
-      card.dataset.status = item.status;
-      card.innerHTML = `
-        <span class="check-icon" aria-hidden="true">${iconGlyph(item.status)}</span>
-        <div class="check-body">
-          <div class="check-label">${item.label}</div>
-          <div class="check-detail">${item.detail}</div>
-        </div>
-      `;
-      checksGridEl.appendChild(card);
-      checkDomMap.set(item.id, {
-        card,
-        icon: card.querySelector('.check-icon'),
-        label: card.querySelector('.check-label'),
-        detail: card.querySelector('.check-detail'),
-      });
-    }
-
-    function iconGlyph(status) {
-      if (status === 'passed') return '✓';
-      if (status === 'warning') return '!';
-      if (status === 'active') return '';
-      return '·';
-    }
-
-    function updateCheckRow(id, status, detail, optionalLabel) {
-      const refs = checkDomMap.get(id);
-      if (!refs) return;
-      if (refs.card.dataset.status !== status) {
-        refs.card.dataset.status = status;
-        refs.icon.textContent = iconGlyph(status);
+      function iconGlyph(status) {
+        if (status === 'passed') return '✓';
+        if (status === 'warning') return '!';
+        if (status === 'active') return '';
+        return '·';
       }
-      if (optionalLabel) refs.label.textContent = optionalLabel;
-      if (detail !== undefined) refs.detail.textContent = detail;
-    }
 
-    function refreshPassedCount() {
-      let passed = 0;
-      for (const { card } of checkDomMap.values()) {
-        if (card.dataset.status === 'passed' || card.dataset.status === 'warning') {
-          passed += 1;
+      // Render all 8 check cards immediately at 0ms (never blocked by module/CORS resolution)
+      const checkDomMap = new Map();
+      for (const item of INITIAL_CHECKS) {
+        const card = document.createElement('div');
+        card.className = 'check-card';
+        card.id = `check-card-${item.id}`;
+        card.dataset.status = item.status;
+        card.innerHTML = `
+          <span class="check-icon" aria-hidden="true">${iconGlyph(item.status)}</span>
+          <div class="check-body">
+            <div class="check-label">${item.label}</div>
+            <div class="check-detail">${item.detail}</div>
+          </div>
+        `;
+        checksGridEl.appendChild(card);
+        checkDomMap.set(item.id, {
+          card,
+          icon: card.querySelector('.check-icon'),
+          label: card.querySelector('.check-label'),
+          detail: card.querySelector('.check-detail'),
+        });
+      }
+
+      function updateCheckRow(id, status, detail, optionalLabel) {
+        const refs = checkDomMap.get(id);
+        if (!refs) return;
+        if (refs.card.dataset.status !== status) {
+          refs.card.dataset.status = status;
+          refs.icon.textContent = iconGlyph(status);
+        }
+        if (optionalLabel) refs.label.textContent = optionalLabel;
+        if (detail !== undefined) refs.detail.textContent = detail;
+      }
+
+      function refreshPassedCount() {
+        let passed = 0;
+        for (const { card } of checkDomMap.values()) {
+          if (card.dataset.status === 'passed' || card.dataset.status === 'warning') {
+            passed += 1;
+          }
+        }
+        checksCounterEl.textContent = `${passed} / ${INITIAL_CHECKS.length} vérifiés`;
+      }
+
+      function formatEta(secs, isDone) {
+        if (isDone || secs <= 0.05) return '0.0 s (Prêt)';
+        if (!Number.isFinite(secs)) return 'Calcul…';
+        if (secs < 0.3) return '< 0.3 s';
+        return `~${secs.toFixed(1)} s`;
+      }
+
+      function formatMegabytes(bytes) {
+        return `${(bytes / (1024 * 1024)).toFixed(1)} Mo`;
+      }
+
+      function setActions(l0, l1, l2) {
+        if (l0 !== undefined) actionLineEls[0].textContent = l0;
+        if (l1 !== undefined) actionLineEls[1].textContent = l1;
+        if (l2 !== undefined) actionLineEls[2].textContent = l2;
+      }
+
+      // Immediate detection if user double-clicked index.html via file:// protocol
+      if (window.location.protocol === 'file:') {
+        phaseBadgeEl.textContent = 'SERVEUR HTTP REQUIS';
+        liveTextEl.textContent = 'BLOQUÉ (FILE://)';
+        etaEl.textContent = 'En attente HTTP';
+        transferMetaEl.textContent = 'Protocole file:// détecté — WebAssembly bloqué par la sécurité navigateur';
+        updateCheckRow('engine_gpu', 'warning', 'Serveur local requis (interdit en file://)');
+        setActions(
+          'Les navigateurs bloquent le chargement WebAssembly (.wasm) et WebGL2 en double-cliquant sur index.html (file://).',
+          'Solution 1 (recommandée) : double-cliquez sur "lancer_web.bat" (Windows) ou lancez "python serve_preview.py" à la racine du projet.',
+          'Solution 2 (VS Code) : clic droit sur web/index.html → "Open with Live Server".'
+        );
+        return;
+      }
+
+      const startPerf = performance.now();
+      let targetProgress = 0.02; // 0..1
+      let displayedProgress = 0.01;
+      let currentEtaSecs = 3.0;
+      let inEnginePhase = false;
+      let isBootComplete = false;
+      let isBootFailed = false;
+      let hideScheduled = false;
+
+      // Smooth 60fps UI ticker for progress bar & elapsed timer
+      function uiFrameTick() {
+        if (isBootFailed) return;
+        const elapsed = (performance.now() - startPerf) / 1000;
+        elapsedEl.textContent = `Écoulé : ${elapsed.toFixed(1)} s`;
+
+        if (isBootComplete) {
+          displayedProgress = 1.0;
+        } else {
+          const diff = targetProgress - displayedProgress;
+          if (diff > 0) {
+            displayedProgress += Math.max(diff * 0.22, 0.0015);
+            displayedProgress = Math.min(displayedProgress, targetProgress);
+          }
+        }
+
+        const pct = Math.round(displayedProgress * 100);
+        pctEl.textContent = `${pct} %`;
+        fillEl.style.width = `${Math.max(1, pct)}%`;
+        ariaBarEl.setAttribute('aria-valuenow', String(pct));
+
+        let shownEta = currentEtaSecs;
+        if (!isBootComplete && inEnginePhase && elapsed > 0.4 && displayedProgress > 0.05) {
+          const wallRate = displayedProgress / elapsed;
+          const wallRem = (1.0 - displayedProgress) / Math.max(wallRate, 0.01);
+          shownEta = currentEtaSecs * 0.65 + wallRem * 0.35;
+        }
+        etaEl.textContent = formatEta(shownEta, isBootComplete);
+
+        if (!hideScheduled) {
+          requestAnimationFrame(uiFrameTick);
         }
       }
-      checksCounterEl.textContent = `${passed} / ${INITIAL_CHECKS.length} vérifiés`;
-    }
+      requestAnimationFrame(uiFrameTick);
 
-    function formatEta(secs, isDone) {
-      if (isDone || secs <= 0.05) return '0.0 s (Prêt)';
-      if (!Number.isFinite(secs)) return 'Calcul…';
-      if (secs < 0.3) return '< 0.3 s';
-      return `~${secs.toFixed(1)} s`;
-    }
-
-    function formatMegabytes(bytes) {
-      return `${(bytes / (1024 * 1024)).toFixed(1)} Mo`;
-    }
-
-    const startPerf = performance.now();
-    let targetProgress = 0.02; // 0..1
-    let displayedProgress = 0.01;
-    let currentEtaSecs = 3.2;
-    let inEnginePhase = false;
-    let isBootComplete = false;
-    let hideScheduled = false;
-
-    function setActions(l0, l1, l2) {
-      if (l0 !== undefined) actionLineEls[0].textContent = l0;
-      if (l1 !== undefined) actionLineEls[1].textContent = l1;
-      if (l2 !== undefined) actionLineEls[2].textContent = l2;
-    }
-
-    // Smooth 60fps UI ticker for progress bar & elapsed timer
-    function uiFrameTick() {
-      const elapsed = (performance.now() - startPerf) / 1000;
-      elapsedEl.textContent = `Écoulé : ${elapsed.toFixed(1)} s`;
-
-      if (isBootComplete) {
-        displayedProgress = 1.0;
-      } else {
-        const diff = targetProgress - displayedProgress;
-        if (diff > 0) {
-          displayedProgress += Math.max(diff * 0.22, 0.0015);
-          displayedProgress = Math.min(displayedProgress, targetProgress);
+      // Prevent browser scroll on arrow keys & spacebar during gameplay
+      window.addEventListener('keydown', (e) => {
+        if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
+          e.preventDefault();
         }
-      }
+      }, { passive: false });
 
-      const pct = Math.round(displayedProgress * 100);
-      pctEl.textContent = `${pct} %`;
-      fillEl.style.width = `${Math.max(1, pct)}%`;
-      ariaBarEl.setAttribute('aria-valuenow', String(pct));
+      // Receive live frame-by-frame Bevy ECS & AssetServer telemetry from src/loading.rs (42% -> 100%)
+      window.__abyssalWakeReportProgress = function (jsonStr) {
+        const payload = JSON.parse(jsonStr);
+        inEnginePhase = true;
+        const engProg = Math.max(0, Math.min(1, payload.engineProgress || 0));
+        targetProgress = Math.max(targetProgress, 0.42 + engProg * 0.58);
+        currentEtaSecs = payload.etaSecs ?? 0.5;
 
-      let shownEta = currentEtaSecs;
-      if (!isBootComplete && inEnginePhase && elapsed > 0.4 && displayedProgress > 0.05) {
-        const wallRate = displayedProgress / elapsed;
-        const wallRem = (1.0 - displayedProgress) / Math.max(wallRate, 0.01);
-        shownEta = currentEtaSecs * 0.65 + wallRem * 0.35;
-      }
-      etaEl.textContent = formatEta(shownEta, isBootComplete);
-
-      if (!hideScheduled) {
-        requestAnimationFrame(uiFrameTick);
-      }
-    }
-    requestAnimationFrame(uiFrameTick);
-
-    // Prevent browser scroll on arrow keys & spacebar during gameplay
-    window.addEventListener('keydown', (e) => {
-      if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
-        e.preventDefault();
-      }
-    }, { passive: false });
-
-    // Receive live frame-by-frame Bevy ECS & AssetServer telemetry from src/loading.rs (42% -> 100%)
-    window.__abyssalWakeReportProgress = function (jsonStr) {
-      const payload = JSON.parse(jsonStr);
-      inEnginePhase = true;
-      const engProg = Math.max(0, Math.min(1, payload.engineProgress || 0));
-      targetProgress = Math.max(targetProgress, 0.42 + engProg * 0.58);
-      currentEtaSecs = payload.etaSecs ?? 0.5;
-
-      const stageShown = Math.min((payload.stageIdx ?? 0) + 1, payload.totalStages || 8);
-      if (payload.ready) {
-        phaseBadgeEl.textContent = 'PRÊT — 8 / 8';
-        phaseBadgeEl.classList.add('ready');
-        transferMetaEl.textContent = 'Systèmes du Nautilus IV opérationnels';
-      } else {
-        phaseBadgeEl.textContent = `PHASE ${stageShown} / ${payload.totalStages || 8}`;
-        transferMetaEl.textContent = `Initialisation moteur Bevy (${Math.round(engProg * 100)} %)`;
-      }
-
-      if (Array.isArray(payload.activeActions)) {
-        setActions(payload.activeActions[0], payload.activeActions[1], payload.activeActions[2]);
-      }
-
-      if (Array.isArray(payload.checks)) {
-        for (const chk of payload.checks) {
-          updateCheckRow(chk.id, chk.status, chk.detail, chk.label);
+        const stageShown = Math.min((payload.stageIdx ?? 0) + 1, payload.totalStages || 8);
+        if (payload.ready) {
+          phaseBadgeEl.textContent = 'PRÊT — 8 / 8';
+          phaseBadgeEl.classList.add('ready');
+          transferMetaEl.textContent = 'Systèmes du Nautilus IV opérationnels';
+        } else {
+          phaseBadgeEl.textContent = `PHASE ${stageShown} / ${payload.totalStages || 8}`;
+          transferMetaEl.textContent = `Initialisation moteur Bevy (${Math.round(engProg * 100)} %)`;
         }
+
+        if (Array.isArray(payload.activeActions)) {
+          setActions(payload.activeActions[0], payload.activeActions[1], payload.activeActions[2]);
+        }
+
+        if (Array.isArray(payload.checks)) {
+          for (const chk of payload.checks) {
+            updateCheckRow(chk.id, chk.status, chk.detail, chk.label);
+          }
+          refreshPassedCount();
+        }
+
+        if (payload.ready && !isBootComplete) {
+          completeBootSequence();
+        }
+      };
+
+      function completeBootSequence() {
+        isBootComplete = true;
+        targetProgress = 1.0;
+        currentEtaSecs = 0.0;
+        fillEl.classList.add('complete');
+        liveIndEl.classList.add('done');
+        liveTextEl.textContent = 'TERMINÉ';
+        actionsListEl.classList.add('done');
         refreshPassedCount();
+
+        setTimeout(() => {
+          hideScheduled = true;
+          overlayEl.classList.add('hidden');
+        }, 420);
       }
 
-      if (payload.ready && !isBootComplete) {
-        completeBootSequence();
-      }
-    };
-
-    function completeBootSequence() {
-      isBootComplete = true;
-      targetProgress = 1.0;
-      currentEtaSecs = 0.0;
-      fillEl.classList.add('complete');
-      liveIndEl.classList.add('done');
-      liveTextEl.textContent = 'TERMINÉ';
-      actionsListEl.classList.add('done');
-      refreshPassedCount();
-
-      setTimeout(() => {
-        hideScheduled = true;
-        overlayEl.classList.add('hidden');
-      }, 420);
-    }
-
-    // Step 1: Real WebGL2 & WebAudio preflight check
-    function checkBrowserCapabilities() {
-      const probeCanvas = document.createElement('canvas');
-      const gl2 = probeCanvas.getContext('webgl2');
-      const hasAudio = Boolean(window.AudioContext || window.webkitAudioContext);
-      if (!gl2) {
-        updateCheckRow('engine_gpu', 'warning', 'WebGL2 indisponible sur ce navigateur');
-        throw new Error('WebGL2 non supporté par le navigateur.');
-      }
-      const rendererInfo = gl2.getExtension('WEBGL_debug_renderer_info');
-      const gpuName = rendererInfo
-        ? gl2.getParameter(rendererInfo.UNMASKED_RENDERER_WEBGL)
-        : 'WebGL2 matériel';
-      return { gpuName, hasAudio };
-    }
-
-    // Step 2: Stream ./pkg/abyssal_wake_bg.wasm with live byte progress, speed (Mo/s) & ETA
-    async function fetchStreamingWasmResponse(wasmUrl, gpuSummary) {
-      const response = await fetch(wasmUrl, { cache: 'no-cache' });
-      if (!response.ok) {
-        throw new Error(`Échec HTTP ${response.status} lors du chargement de ${wasmUrl}`);
-      }
-
-      const contentLenHeader = response.headers.get('Content-Length');
-      const totalBytes = contentLenHeader ? parseInt(contentLenHeader, 10) : 0;
-      const estimatedTotal = totalBytes > 0 ? totalBytes : 28 * 1024 * 1024;
-
-      if (!response.body) {
-        return response;
-      }
-
-      const reader = response.body.getReader();
-      let loadedBytes = 0;
-      let lastTickTime = performance.now();
-      let lastTickBytes = 0;
-      let smoothedBps = 12 * 1024 * 1024; // initial 12 MB/s prior
-      const ENGINE_RESERVE_SECS = 1.45;
-
-      const stream = new ReadableStream({
-        async pull(controller) {
-          const { done, value } = await reader.read();
-          if (done) {
-            targetProgress = Math.max(targetProgress, 0.38);
-            currentEtaSecs = ENGINE_RESERVE_SECS;
-            transferMetaEl.textContent = `Binaire WASM reçu (${formatMegabytes(loadedBytes)}) — Compilation…`;
-            updateCheckRow('engine_gpu', 'active', 'Instanciation WebAssembly…');
-            setActions(
-              'Compilation et liaison des bindings WebAssembly / WebGL2…',
-              `GPU détecté : ${gpuSummary}`,
-              'Démarrage imminent de l’ordonnanceur ECS Bevy 0.20 & Rapier3D SIMD…'
-            );
-            controller.close();
+      // Auto-detect whether HTTP root is web/ ("assets") or repository root ("../assets", e.g. VS Code Live Server)
+      async function detectAssetRoot() {
+        try {
+          const localProbe = await fetch('./assets/shaders/ocean.wesl', { method: 'HEAD', cache: 'no-cache' });
+          if (localProbe.ok) {
+            window.__ABYSSAL_ASSET_PATH = 'assets';
             return;
           }
+        } catch (_) {}
+        try {
+          const parentProbe = await fetch('../assets/shaders/ocean.wesl', { method: 'HEAD', cache: 'no-cache' });
+          if (parentProbe.ok) {
+            window.__ABYSSAL_ASSET_PATH = '../assets';
+            return;
+          }
+        } catch (_) {}
+        window.__ABYSSAL_ASSET_PATH = 'assets';
+      }
 
-          loadedBytes += value.byteLength;
-          controller.enqueue(value);
+      // Step 1: Real WebGL2 & WebAudio preflight check
+      function checkBrowserCapabilities() {
+        const probeCanvas = document.createElement('canvas');
+        const gl2 = probeCanvas.getContext('webgl2');
+        const hasAudio = Boolean(window.AudioContext || window.webkitAudioContext);
+        if (!gl2) {
+          updateCheckRow('engine_gpu', 'warning', 'WebGL2 indisponible sur ce navigateur');
+          throw new Error('WebGL2 non supporté par le navigateur.');
+        }
+        const rendererInfo = gl2.getExtension('WEBGL_debug_renderer_info');
+        const gpuName = rendererInfo
+          ? gl2.getParameter(rendererInfo.UNMASKED_RENDERER_WEBGL)
+          : 'WebGL2 matériel';
+        return { gpuName, hasAudio };
+      }
 
+      // Step 2: Stream ./pkg/abyssal_wake_bg.wasm.gz (or .wasm) with live byte progress, speed (Mo/s), auto-gunzip & ETA
+      async function fetchStreamingWasmResponse(baseDirUrl, gpuSummary) {
+        const gzUrl = new URL('./pkg/abyssal_wake_bg.wasm.gz', baseDirUrl).href;
+        const rawUrl = new URL('./pkg/abyssal_wake_bg.wasm', baseDirUrl).href;
+
+        let response = await fetch(gzUrl, { cache: 'no-cache' });
+        let usedLabel = 'abyssal_wake_bg.wasm.gz';
+        if (!response.ok) {
+          response = await fetch(rawUrl, { cache: 'no-cache' });
+          usedLabel = 'abyssal_wake_bg.wasm';
+        }
+        if (!response.ok) {
+          throw new Error(`Échec HTTP ${response.status} lors du chargement du binaire WebAssembly`);
+        }
+
+        const contentLenHeader = response.headers.get('Content-Length');
+        const totalBytes = contentLenHeader ? parseInt(contentLenHeader, 10) : 0;
+        const estimatedTotal = totalBytes > 0 ? totalBytes : 14.5 * 1024 * 1024;
+
+        if (!response.body) {
+          return response;
+        }
+
+        const reader = response.body.getReader();
+        const firstRead = await reader.read();
+        if (firstRead.done) {
+          throw new Error('Flux WebAssembly vide.');
+        }
+
+        const firstChunk = firstRead.value;
+        // Detect raw Gzip magic header (0x1f 0x8b) vs already-decompressed Wasm header (0x00 0x61 0x73 0x6d)
+        const needsGunzip = firstChunk.byteLength >= 2 && firstChunk[0] === 0x1f && firstChunk[1] === 0x8b;
+
+        let loadedBytes = 0;
+        let firstEnqueued = false;
+        let lastTickTime = performance.now();
+        let lastTickBytes = 0;
+        let smoothedBps = 10 * 1024 * 1024;
+        const ENGINE_RESERVE_SECS = 1.45;
+
+        function reportChunkProgress(bytesAdded) {
+          loadedBytes += bytesAdded;
           const now = performance.now();
           const dt = (now - lastTickTime) / 1000;
-          if (dt >= 0.06) {
-            const instBps = (loadedBytes - lastTickBytes) / dt;
+          if (dt >= 0.05 || loadedBytes === bytesAdded) {
+            const instBps = dt > 0.001 ? (loadedBytes - lastTickBytes) / dt : smoothedBps;
             smoothedBps = smoothedBps * 0.75 + Math.max(instBps, 256 * 1024) * 0.25;
             lastTickTime = now;
             lastTickBytes = loadedBytes;
@@ -807,57 +842,94 @@
             transferMetaEl.textContent = `WASM : ${sizeLabel} (${speedMbs} Mo/s)`;
             updateCheckRow('engine_gpu', 'active', `WASM ${Math.round(frac * 100)} % (${speedMbs} Mo/s)`);
             setActions(
-              `Téléchargement & compilation en flux de abyssal_wake_bg.wasm (${sizeLabel} à ${speedMbs} Mo/s)…`,
+              `Téléchargement & décompression en flux de ${usedLabel} (${sizeLabel} à ${speedMbs} Mo/s)…`,
               `Contexte WebGL2 vérifié (${gpuSummary})`,
               'Préparation de la séquence de vérification des 8 systèmes principaux…'
             );
           }
         }
-      });
 
-      return new Response(stream, {
-        status: response.status,
-        statusText: response.statusText,
-        headers: { 'Content-Type': 'application/wasm' },
-      });
-    }
+        const trackedByteStream = new ReadableStream({
+          async pull(controller) {
+            if (!firstEnqueued) {
+              firstEnqueued = true;
+              controller.enqueue(firstChunk);
+              reportChunkProgress(firstChunk.byteLength);
+              return;
+            }
+            const { done, value } = await reader.read();
+            if (done) {
+              targetProgress = Math.max(targetProgress, 0.38);
+              currentEtaSecs = ENGINE_RESERVE_SECS;
+              transferMetaEl.textContent = `Archive WASM reçue (${formatMegabytes(loadedBytes)}) — Compilation…`;
+              updateCheckRow('engine_gpu', 'active', 'Instanciation WebAssembly…');
+              setActions(
+                'Compilation et liaison des bindings WebAssembly / WebGL2…',
+                `GPU détecté : ${gpuSummary}`,
+                'Démarrage imminent de l’ordonnanceur ECS Bevy 0.20 & Rapier3D SIMD…'
+              );
+              controller.close();
+              return;
+            }
+            controller.enqueue(value);
+            reportChunkProgress(value.byteLength);
+          }
+        });
 
-    async function bootAbyssalWake() {
-      try {
-        const { gpuName, hasAudio } = checkBrowserCapabilities();
-        const shortGpu = gpuName.length > 44 ? `${gpuName.slice(0, 41)}…` : gpuName;
-        setActions(
-          'Ouverture du flux binaire WebAssembly abyssal_wake_bg.wasm…',
-          `Accélération matérielle WebGL2 prête (${shortGpu})`,
-          `Sous-système WebAudio : ${hasAudio ? 'disponible' : 'mode silencieux'}`
-        );
+        const wasmStream = needsGunzip
+          ? trackedByteStream.pipeThrough(new DecompressionStream('gzip'))
+          : trackedByteStream;
 
-        const wasmUrl = new URL('./pkg/abyssal_wake_bg.wasm', import.meta.url);
-        const trackedResponse = await fetchStreamingWasmResponse(wasmUrl, shortGpu);
-
-        targetProgress = Math.max(targetProgress, 0.40);
-        await init({ module_or_path: trackedResponse });
-      } catch (err) {
-        const msg = String(err);
-        // Bevy's Winit runner throws a benign control-flow exception when entering the requestAnimationFrame loop
-        if (msg.includes('Using exceptions for control flow')) {
-          targetProgress = Math.max(targetProgress, 0.42);
-          return;
-        }
-        console.error('Abyssal Wake boot error:', err);
-        liveTextEl.textContent = 'ERREUR';
-        etaEl.textContent = 'Interrompu';
-        transferMetaEl.textContent = 'Échec du démarrage WebAssembly';
-        updateCheckRow('engine_gpu', 'warning', 'Échec chargement WASM (voir console)');
-        setActions(
-          `Erreur lors de l'initialisation : ${msg}`,
-          'Vérifiez que ./build_web.sh a généré web/pkg/abyssal_wake.js et abyssal_wake_bg.wasm.',
-          'Lancez ensuite python3 serve_preview.py pour servir les fichiers avec les types MIME requis.'
-        );
+        return new Response(wasmStream, {
+          status: 200,
+          headers: { 'Content-Type': 'application/wasm' },
+        });
       }
-    }
 
-    bootAbyssalWake();
+      async function bootAbyssalWake() {
+        try {
+          const { gpuName, hasAudio } = checkBrowserCapabilities();
+          const shortGpu = gpuName.length > 44 ? `${gpuName.slice(0, 41)}…` : gpuName;
+          setActions(
+            'Détection du chemin des assets et chargement des bindings JS…',
+            `Accélération matérielle WebGL2 prête (${shortGpu})`,
+            `Sous-système WebAudio : ${hasAudio ? 'disponible' : 'mode silencieux'}`
+          );
+
+          await detectAssetRoot();
+
+          const jsModuleUrl = new URL('./pkg/abyssal_wake.js', window.location.href).href;
+          const wasmModule = await import(jsModuleUrl);
+          const init = wasmModule.default;
+
+          const trackedResponse = await fetchStreamingWasmResponse(window.location.href, shortGpu);
+
+          targetProgress = Math.max(targetProgress, 0.40);
+          await init({ module_or_path: trackedResponse });
+        } catch (err) {
+          const msg = String(err);
+          // Bevy's Winit runner throws a benign control-flow exception when entering the requestAnimationFrame loop
+          if (msg.includes('Using exceptions for control flow')) {
+            targetProgress = Math.max(targetProgress, 0.42);
+            return;
+          }
+          isBootFailed = true;
+          console.error('Abyssal Wake boot error:', err);
+          phaseBadgeEl.textContent = 'ERREUR DÉMARRAGE';
+          liveTextEl.textContent = 'ERREUR';
+          etaEl.textContent = 'Interrompu';
+          transferMetaEl.textContent = 'Impossible de charger le bundle WebAssembly';
+          updateCheckRow('engine_gpu', 'warning', 'Bundle WASM introuvable ou bloqué');
+          setActions(
+            `Détail : ${msg}`,
+            'Assurez-vous d’avoir fait "git pull" et de lancer le jeu via "python serve_preview.py" (ou lancer_web.bat).',
+            'Si vous modifiez le code Rust, régénérez le bundle via "./build_web.sh".'
+          );
+        }
+      }
+
+      bootAbyssalWake();
+    })();
   </script>
 </body>
 </html>

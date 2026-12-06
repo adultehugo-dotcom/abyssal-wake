@@ -27,6 +27,30 @@ use player::PlayerCameraPlugin;
 use procedural_meshes::ProceduralAssetsPlugin;
 use ship::ShipAndExploitationPlugin;
 
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen(inline_js = "
+export function get_configured_asset_path() {
+    if (typeof window !== 'undefined' && typeof window.__ABYSSAL_ASSET_PATH === 'string') {
+        return window.__ABYSSAL_ASSET_PATH;
+    }
+    return 'assets';
+}
+")]
+extern "C" {
+    fn get_configured_asset_path() -> String;
+}
+
+fn resolve_asset_file_path() -> String {
+    #[cfg(target_arch = "wasm32")]
+    {
+        get_configured_asset_path()
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        "assets".into()
+    }
+}
+
 fn main() {
     App::new()
         .add_plugins(
@@ -43,6 +67,7 @@ fn main() {
                     ..default()
                 })
                 .set(AssetPlugin {
+                    file_path: resolve_asset_file_path(),
                     // Prevents 404 `.meta` HTTP probes when serving WASM preview over static HTTP!
                     meta_check: AssetMetaCheck::Never,
                     ..default()

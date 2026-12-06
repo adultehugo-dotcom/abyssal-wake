@@ -2,8 +2,7 @@
 target/
 **/*.rs.bk
 
-# WebAssembly generated bundle (rebuildable via ./build_web.sh)
-web/pkg/
+# Local symlink helper (serve_preview.py and web/index.html work cross-platform without it)
 web/assets
 
 # OS / Editor files
