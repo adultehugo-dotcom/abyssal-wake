@@ -1,6 +1,6 @@
 use bevy::prelude::*;
 
-/// Shared Gerstner wave component synchronized between CPU physics/buoyancy and GPU WGSL ocean shader.
+/// Shared Gerstner wave component synchronized between CPU physics/buoyancy and GPU WESL ocean shader.
 #[derive(Clone, Copy, Debug)]
 pub struct GerstnerWave {
     pub dir: Vec2,
@@ -21,21 +21,30 @@ pub enum WeatherRegime {
 impl WeatherRegime {
     pub fn label_fr(self) -> &'static str {
         match self {
-            WeatherRegime::CalmFog => "Brume Épaisse & Mer Calme",
-            WeatherRegime::FreshSwell => "Houle Ventée & Grains",
+            WeatherRegime::CalmFog => "Brume Rampante & Mer d'Huile",
+            WeatherRegime::FreshSwell => "Houle Crépusculaire & Grains",
             WeatherRegime::ViolentStorm => "Tempête Océanique Violente",
-            WeatherRegime::AbyssalSquall => "Grain Abyssal & Foudre",
+            WeatherRegime::AbyssalSquall => "Grain Abyssal & Anomalie",
         }
     }
 }
 
-/// Global dynamic weather & ocean spectrum resource.
+/// Global dynamic weather, day-night twilight cycle, horror interference & ocean spectrum resource.
 #[derive(Resource, Clone, Debug)]
 pub struct OceanWeather {
     pub time: f32,
     pub regime: WeatherRegime,
     pub auto_cycle: bool,
     pub regime_timer: f32,
+
+    /// Continuous day-twilight-night cycle in `[0.0, 1.0)`.
+    /// Starts at `0.0` = luminous golden/blue maritime twilight (`sun_elevation = +0.24`),
+    /// `0.25` = deep starry abyssal night, `0.55` = misty dawn, `0.78` = pale northern daylight.
+    pub day_cycle_phase: f32,
+    pub day_cycle_paused: bool,
+    pub sun_dir: Vec3,
+    pub daylight_factor: f32,
+    pub twilight_warmth: f32,
 
     // Smoothly interpolated physical parameters
     pub wind_dir: Vec2,
@@ -47,6 +56,12 @@ pub struct OceanWeather {
     pub rain_intensity: f32,
     pub cloud_darkness: f32,
     pub sun_elevation: f32,
+
+    // Maritime horror / electromagnetic interference state
+    pub anomaly_interference: f32,
+    pub power_blackout_factor: f32, // 1.0 = normal power, 0.08..0.4 = brownout/blackout flicker
+    pub creeping_fog_boost: f32,
+    pub bioluminescence: f32,
 
     // Lightning state
     pub lightning_flash: f32,
@@ -64,22 +79,32 @@ pub struct OceanWeather {
 impl Default for OceanWeather {
     fn default() -> Self {
         let base_dir = Vec2::new(0.82, 0.57).normalize();
+        let init_sun = Vec3::new(-0.62, 0.25, -0.74).normalize();
         Self {
             time: 0.0,
             regime: WeatherRegime::FreshSwell,
             auto_cycle: true,
             regime_timer: 0.0,
+            day_cycle_phase: 0.0, // Starts right in luminous Golden / Blue Maritime Twilight!
+            day_cycle_paused: false,
+            sun_dir: init_sun,
+            daylight_factor: 0.64,
+            twilight_warmth: 0.88,
             wind_dir: base_dir,
-            wind_speed_knots: 19.0,
+            wind_speed_knots: 18.0,
             gust_factor: 1.0,
-            wave_scale: 1.0,
-            choppiness: 1.05,
-            fog_density: 0.0048,
-            rain_intensity: 0.15,
-            cloud_darkness: 0.42,
-            sun_elevation: 0.16, // Low dramatic golden-slate maritime angle
+            wave_scale: 0.96,
+            choppiness: 1.02,
+            fog_density: 0.0028,
+            rain_intensity: 0.08,
+            cloud_darkness: 0.26,
+            sun_elevation: 0.25,
+            anomaly_interference: 0.0,
+            power_blackout_factor: 1.0,
+            creeping_fog_boost: 0.0,
+            bioluminescence: 0.18,
             lightning_flash: 0.0,
-            lightning_cooldown: 9.0,
+            lightning_cooldown: 11.0,
             lightning_dir: Vec3::new(-0.5, 0.8, -0.4).normalize(),
             pending_thunder_delay: None,
             disturbance_pos: Vec2::new(-180.0, -180.0),
@@ -141,14 +166,30 @@ pub struct WaterSample {
 }
 
 impl OceanWeather {
+    pub fn time_of_day_label_fr(&self) -> &'static str {
+        if self.sun_elevation > 0.36 {
+            "Jour Polaire Voilé"
+        } else if self.sun_elevation > 0.03 {
+            if self.day_cycle_phase < 0.45 || self.day_cycle_phase > 0.90 {
+                "Crépuscule Cuivré"
+            } else {
+                "Aube Brumeuse"
+            }
+        } else if self.sun_elevation > -0.14 {
+            "Heure Bleue Abyssale"
+        } else {
+            "Nuit Noire & Étoiles"
+        }
+    }
+
     /// Target environmental parameters for each weather regime.
     pub fn regime_targets(&self) -> (f32, f32, f32, f32, f32, f32) {
         // (wind_knots, wave_scale, choppiness, fog_density, rain_intensity, cloud_darkness)
         match self.regime {
-            WeatherRegime::CalmFog => (6.5, 0.36, 0.55, 0.0145, 0.0, 0.52),
-            WeatherRegime::FreshSwell => (20.0, 1.0, 1.05, 0.0046, 0.12, 0.40),
-            WeatherRegime::ViolentStorm => (46.0, 2.35, 1.42, 0.0088, 0.88, 0.86),
-            WeatherRegime::AbyssalSquall => (54.0, 2.75, 1.55, 0.0112, 1.0, 0.94),
+            WeatherRegime::CalmFog => (7.0, 0.38, 0.58, 0.0068, 0.0, 0.36),
+            WeatherRegime::FreshSwell => (19.0, 0.98, 1.04, 0.0028, 0.08, 0.26),
+            WeatherRegime::ViolentStorm => (45.0, 2.30, 1.40, 0.0058, 0.85, 0.74),
+            WeatherRegime::AbyssalSquall => (53.0, 2.70, 1.52, 0.0076, 1.0, 0.84),
         }
     }
 
@@ -160,7 +201,7 @@ impl OceanWeather {
     }
 
     /// Exact Gerstner wave height, surface normal, orbital velocity, and breaking-crest Jacobian
-    /// at world coordinates `(x, z)`. Synchronized with `assets/shaders/ocean.wgsl`.
+    /// at world coordinates `(x, z)`. Synchronized with `assets/shaders/ocean.wesl`.
     pub fn sample_water(&self, x: f32, z: f32) -> WaterSample {
         let pos = Vec2::new(x, z);
         let g = 9.81_f32;
@@ -275,16 +316,15 @@ pub fn seabed_height(x: f32, z: f32) -> f32 {
 
     // Rocky Lighthouse Outpost Island rising smoothly above sea level (+15.5m summit)
     let isl_delta = p - ISLAND_CENTER;
-    // Slightly elongated natural volcanic/granite island shape
     let angle = isl_delta.y.atan2(isl_delta.x);
     let shape_mod = 1.0 + 0.18 * (angle * 3.0 + 0.7).sin() + 0.11 * (angle * 5.0 - 1.2).cos();
     let eff_dist = isl_delta.length() / shape_mod;
 
-    if eff_dist < 92.0 {
-        let coastal_shelf = smoothstep(92.0, 36.0, eff_dist);
+    if eff_dist < 105.0 {
+        let coastal_shelf = smoothstep(105.0, 36.0, eff_dist);
         let summit_cone = smoothstep(42.0, 6.0, eff_dist);
         let crag_detail = (fbm_2d(p * 0.11, 3) - 0.5) * 3.2 * smoothstep(55.0, 18.0, eff_dist);
-        let island_y = -24.0 + coastal_shelf * 26.8 + summit_cone * 12.6 + crag_detail;
+        let island_y = -32.0 + coastal_shelf * 34.8 + summit_cone * 12.6 + crag_detail;
         h = h.max(island_y);
     }
 

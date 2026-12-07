@@ -65,29 +65,56 @@ pub struct AbyssalLeviathan {
     pub flippers: [Entity; 4],
 }
 
+#[derive(Resource)]
+pub struct MaritimeHorrorDirector {
+    pub event_cooldown: f32,
+    pub event_counter: u32,
+    pub blackout_timer: f32,
+    pub fog_surge_timer: f32,
+    pub ghost_blip_timer: f32,
+    pub ghost_blip_xz: Vec2,
+    pub active_alert_label: String,
+}
+
+impl Default for MaritimeHorrorDirector {
+    fn default() -> Self {
+        Self {
+            event_cooldown: 19.0,
+            event_counter: 0,
+            blackout_timer: 0.0,
+            fog_surge_timer: 0.0,
+            ghost_blip_timer: 0.0,
+            ghost_blip_xz: Vec2::splat(-999.0),
+            active_alert_label: String::new(),
+        }
+    }
+}
+
 pub struct MarineEntitiesPlugin;
 
 impl Plugin for MarineEntitiesPlugin {
     fn build(&self, app: &mut App) {
-        app.insert_resource(FishSchoolsState {
-            centers: [
-                Vec3::new(-52.0, -2.5, 45.0),
-                Vec3::new(-92.0, -3.2, 98.0),
-                Vec3::new(42.0, -2.2, -55.0),
-                Vec3::new(-145.0, -4.5, -110.0),
-            ],
-            densities: [1.0, 1.0, 1.0, 1.0],
-        })
-        .add_systems(
-            Update,
-            (
-                update_fish_boids_and_trawl,
-                update_sea_turtles,
-                update_aerial_entities,
-                update_leviathan_ai_and_segments,
-            )
-                .run_if(crate::loading::is_game_ready),
-        );
+        app.init_resource::<MaritimeHorrorDirector>()
+            .insert_resource(FishSchoolsState {
+                centers: [
+                    Vec3::new(-46.0, -2.5, 38.0),
+                    Vec3::new(-92.0, -3.2, 96.0),
+                    Vec3::new(38.0, -2.2, -48.0),
+                    Vec3::new(-145.0, -4.5, -110.0),
+                ],
+                densities: [1.0, 1.0, 1.0, 1.0],
+            })
+            .add_systems(
+                Update,
+                (
+                    update_fish_boids_and_trawl,
+                    update_sea_turtles,
+                    update_aerial_entities,
+                    update_leviathan_ai_and_segments,
+                    update_maritime_horror_director,
+                )
+                    .run_if(crate::loading::is_game_ready),
+            );
     }
 }
 
@@ -482,6 +509,7 @@ fn update_fish_boids_and_trawl(
         if trawling && ship_spd > 0.8 && c.distance(net_pos) < 22.0 && schools.densities[s_idx] > 0.2 {
             let catch_rate = dt * 6.8 * schools.densities[s_idx];
             ledger.fish_caught_kg += catch_rate;
+            ledger.total_fish_caught_ever_kg += catch_rate;
             schools.densities[s_idx] = (schools.densities[s_idx] - dt * 0.04).max(0.25);
         } else {
             schools.densities[s_idx] = (schools.densities[s_idx] + dt * 0.01).min(1.0);
@@ -710,29 +738,30 @@ fn update_leviathan_ai_and_segments(
     // AI State Machine
     match lev.phase {
         LeviathanPhase::DeepPatrol => {
-            // Patrols outer fog/abyss; drawn closer when player deploys deep winch (`> 25m`) or sails into storm!
-            let curiosity_radius = if ship.winch_depth > 25.0 || weather.rain_intensity > 0.5 {
-                48.0
+            let night_pull = (1.0 - weather.daylight_factor) * 26.0;
+            let curiosity_radius = if ship.winch_depth > 20.0 || weather.rain_intensity > 0.5 {
+                44.0
             } else {
-                95.0
+                (82.0 - night_pull).max(52.0)
             };
-            let angle = weather.time * 0.16;
-            let orbit_anchor = if ship.winch_depth > 25.0 {
-                Vec2::new(ship_pos.x, ship_pos.z)
+            let angle = weather.time * 0.18;
+            let ship_xz = Vec2::new(ship_pos.x, ship_pos.z);
+            let orbit_anchor = if ship.winch_depth > 20.0 || weather.daylight_factor < 0.35 {
+                ship_xz
             } else {
-                Vec2::new(ship_pos.x, ship_pos.z).lerp(ABYSS_TRENCH_CENTER, 0.35)
+                ship_xz.lerp(ABYSS_TRENCH_CENTER, 0.22)
             };
             let tx = orbit_anchor.x + angle.cos() * curiosity_radius;
             let tz = orbit_anchor.y + angle.sin() * curiosity_radius;
             let surf = weather.sample_water(tx, tz).height;
-            // Occasional eerie Loch-Ness dorsal hump skimming the surface in the mist!
-            let hump_skim = ((weather.time * 0.45).sin() - 0.35).max(0.0) * 4.5;
-            lev.target_pos = Vec3::new(tx, surf - 4.2 + hump_skim, tz);
+            let hump_skim = ((weather.time * 0.48).sin() - 0.25).max(0.0) * 5.0;
+            lev.target_pos = Vec3::new(tx, surf - 3.9 + hump_skim, tz);
 
-            if lev.phase_timer > 28.0 && horiz_dist < 115.0 {
+            let safe_near_pier = ship_xz.distance(crate::wave_field::PIER_END) < 32.0;
+            if !safe_near_pier && lev.phase_timer > 24.0 && horiz_dist < 130.0 {
                 lev.phase = LeviathanPhase::SubHullPass;
                 lev.phase_timer = 0.0;
-                ledger.push_msg("SONAR : Écho biologique colossal en approche sous la quille !");
+                ledger.push_msg("SONAR : MASSE BIOLOGIQUE COLOSSALE EN APPROCHE SOUS LA QUILLE — CORNE DE BRUME [G] !");
             }
         }
         LeviathanPhase::SubHullPass => {
@@ -886,3 +915,139 @@ fn update_leviathan_ai_and_segments(
         }
     }
 }
+
+/// Orchestrates frequent maritime horror events:
+/// - Electrical generator surges & momentary searchlight/instrument blackouts when the Leviathan stalks close
+/// - Creeping sea fog banks & eerie bioluminescent swells
+/// - Phantom Sonar CRT contacts & metallic hull groans
+fn update_maritime_horror_director(
+    time: Res<Time>,
+    mut director: ResMut<MaritimeHorrorDirector>,
+    mut weather: ResMut<OceanWeather>,
+    mut shock_q: ResMut<PhysicalShockQueue>,
+    mut ledger: ResMut<ExploitationLedger>,
+    ship_q: Query<(&Transform, &ShipState)>,
+    mut lev_q: Query<&mut AbyssalLeviathan>,
+) {
+    let dt = time.delta_secs().min(0.05);
+    let Some((ship_tf, ship)) = ship_q.iter().next() else {
+        return;
+    };
+    let ship_xz = Vec2::new(ship_tf.translation.x, ship_tf.translation.z);
+    let pier_dist = ship_xz.distance(crate::wave_field::PIER_END);
+    let trench_dist = ship_xz.distance(ABYSS_TRENCH_CENTER);
+
+    let lev_dist = lev_q
+        .iter()
+        .next()
+        .map(|l| Vec2::new(l.head_pos.x, l.head_pos.z).distance(ship_xz))
+        .unwrap_or(200.0);
+
+    // 1. Proximity electromagnetic anomaly intensity (spikes when Leviathan < 75m or inside Abyssal Trench)
+    let lev_prox = (1.0 - (lev_dist - 16.0) / 68.0).clamp(0.0, 1.0);
+    let trench_prox = (1.0 - trench_dist / 170.0).clamp(0.0, 0.55);
+    let target_anom = (lev_prox * 0.95 + trench_prox).clamp(0.0, 1.0);
+    weather.anomaly_interference = weather
+        .anomaly_interference
+        .lerp(target_anom, (dt * 3.0).min(1.0));
+
+    // Automatic brief searchlight stutter when Leviathan passes directly under hull (< 26m)!
+    if lev_dist < 26.0 && director.blackout_timer <= 0.05 {
+        director.blackout_timer = 1.65;
+    }
+
+    // 2. Periodic atmospheric horror events (every 18..30s out at sea, paused right at the safe Pier sanctuary)
+    if pier_dist > 30.0 {
+        let rate_mult = 1.0 + trench_prox * 0.65 + (1.0 - weather.daylight_factor) * 0.35;
+        director.event_cooldown -= dt * rate_mult;
+        if director.event_cooldown <= 0.0 {
+            director.event_counter = director.event_counter.wrapping_add(1);
+            let pseudo_rand = ((weather.time * 13.73).sin().abs()).fract();
+            director.event_cooldown = 19.0 + pseudo_rand * 11.0;
+
+            match director.event_counter % 4 {
+                0 => {
+                    // Electrical generator brownout & searchlight flicker
+                    director.blackout_timer = 2.4;
+                    shock_q.latest_hull_creak = 1.15;
+                    director.active_alert_label = "SURTENSION GÉNÉRATRICE — INTERFÉRENCE MAGNÉTIQUE".into();
+                    ledger.push_msg("ANOMALIE ÉLECTRIQUE : chute de tension sur le projecteur et la timonerie...");
+                }
+                1 => {
+                    // Creeping abyssal fog surge + bioluminescence bloom
+                    director.fog_surge_timer = 14.5;
+                    director.active_alert_label = "NAPPE DE BRUME RAMPANTE & BIOLUMINESCENCE".into();
+                    ledger.push_msg("Une brume glaciale rampe sur l'eau... des lueurs bioluminescentes montent des fonds.");
+                }
+                2 => {
+                    // Phantom high-speed Sonar contact darting across the scope
+                    director.ghost_blip_timer = 9.0;
+                    let ang = weather.time * 2.1;
+                    director.ghost_blip_xz = ship_xz + Vec2::new(ang.cos(), ang.sin()) * 115.0;
+                    director.active_alert_label = "CONTACT SONAR NON IDENTIFIÉ — VITESSE ANORMALE".into();
+                    ledger.push_msg("SONAR : Écho fantôme rapide détecté sous la thermocline !");
+                }
+                _ => {
+                    // Draw Leviathan into an eerie close stalking pass if currently far in DeepPatrol
+                    if let Some(mut lev) = lev_q.iter_mut().next() {
+                        if lev.phase == LeviathanPhase::DeepPatrol {
+                            let fwd3 = ship_tf.forward().as_vec3();
+                            let fwd2 = Vec2::new(fwd3.x, fwd3.z).normalize_or_zero();
+                            let side2 = Vec2::new(-fwd2.y, fwd2.x);
+                            let spawn_xz = ship_xz + fwd2 * 52.0 + side2 * 24.0;
+                            lev.head_pos = Vec3::new(spawn_xz.x, -7.5, spawn_xz.y);
+                            lev.phase = LeviathanPhase::SubHullPass;
+                            lev.phase_timer = 0.0;
+                            director.blackout_timer = 1.9;
+                            director.active_alert_label = "MASSE COLOSSALE SOUS LA COQUE — CORNE [G] !".into();
+                            ledger.push_msg("ALERTE HYDROPHONE : Grondement métallique — quelque chose glisse sous le Nautilus IV !");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 3. Evaluate active timers (Power Blackout Stutter, Creeping Fog, Bioluminescence, Ghost Blip)
+    if director.blackout_timer > 0.0 {
+        director.blackout_timer = (director.blackout_timer - dt).max(0.0);
+        let t = weather.time;
+        // Realistic sputtering relay waveform: brief total cutouts (0.04) + dim brownout recoveries
+        let relay_wave = (t * 23.0).sin() * (t * 37.0).cos();
+        weather.power_blackout_factor = if relay_wave > 0.18 {
+            0.05
+        } else if relay_wave > -0.25 {
+            0.35
+        } else {
+            0.88
+        };
+    } else {
+        weather.power_blackout_factor = weather.power_blackout_factor.lerp(1.0, (dt * 6.0).min(1.0));
+    }
+
+    if director.fog_surge_timer > 0.0 {
+        director.fog_surge_timer = (director.fog_surge_timer - dt).max(0.0);
+        weather.creeping_fog_boost = weather.creeping_fog_boost.lerp(0.0044, (dt * 0.8).min(1.0));
+        weather.bioluminescence = weather.bioluminescence.lerp(0.92, (dt * 1.1).min(1.0));
+    } else {
+        weather.creeping_fog_boost = weather.creeping_fog_boost.lerp(0.0, (dt * 0.5).min(1.0));
+        let base_bio = 0.22 + (1.0 - weather.daylight_factor) * 0.45 + trench_prox * 0.40;
+        weather.bioluminescence = weather.bioluminescence.lerp(base_bio.min(0.95), (dt * 0.8).min(1.0));
+    }
+
+    if director.ghost_blip_timer > 0.0 {
+        director.ghost_blip_timer = (director.ghost_blip_timer - dt).max(0.0);
+        // Ghost contact spirals unnaturally fast around the trawler before vanishing!
+        let to_ship = (ship_xz - director.ghost_blip_xz).normalize_or_zero();
+        let tangent = Vec2::new(-to_ship.y, to_ship.x);
+        director.ghost_blip_xz += (to_ship * 11.0 + tangent * 24.0) * dt;
+    } else {
+        director.ghost_blip_xz = Vec2::splat(-9999.0);
+        if director.blackout_timer <= 0.0 && director.fog_surge_timer <= 0.0 && weather.anomaly_interference < 0.25 {
+            director.active_alert_label.clear();
+        }
+    }
+
+    let _ = ship;
+}
+

@@ -10,11 +10,11 @@ use crate::{
     audio::{LoopingStem, MarineAudioBank},
     entities::{AbyssalLeviathan, AerialCreature, FishBoid, SeaTurtle},
     hud::{MarineHudRoot, SonarBlipKind, TelemetryText},
-    ocean::{OceanSurfaceFollow, SunMoonLight},
+    ocean::{OceanSurfaceFollow, SkyDomeFollow, SunMoonLight},
     physics::RapierSim,
     player::{MarineCameraRig, SailorController},
-    procedural_meshes::ProceduralPalette,
-    ship::{BowSearchlight, HelmWheelVisual, LighthouseBeacon, ShipState, WinchDrumVisual},
+    procedural_meshes::{ExternalPropsLoaded, ProceduralPalette},
+    ship::{BowSearchlight, FloatingSignalBuoy, HelmWheelVisual, LighthouseBeacon, ShipState, WinchDrumVisual},
 };
 
 #[cfg(target_arch = "wasm32")]
@@ -111,6 +111,7 @@ pub struct BootState {
     pub active_actions: [String; 3],
     pub checks: [PrincipalCheck; NUM_PRINCIPAL_CHECKS],
     pub ocean_shader_handle: Handle<Shader>,
+    pub sky_shader_handle: Handle<Shader>,
     pub hud_font_handle: Handle<Font>,
     pub _ui_font_keepalive: Handle<Font>,
 }
@@ -179,13 +180,13 @@ fn initial_checks() -> [PrincipalCheck; NUM_PRINCIPAL_CHECKS] {
         },
         PrincipalCheck {
             id: "procedural_pbr",
-            label: "Textures PBR & Maillages Procéduraux",
+            label: "Acier Riveté PBR & Maillages Procéduraux",
             status: CheckStatus::Pending,
             detail: "En attente".into(),
         },
         PrincipalCheck {
             id: "ocean_shader",
-            label: "Océan Gerstner & Shader WESL",
+            label: "Océan WebGL2, Dôme Céleste & Shaders WESL",
             status: CheckStatus::Pending,
             detail: "En attente".into(),
         },
@@ -197,25 +198,25 @@ fn initial_checks() -> [PrincipalCheck; NUM_PRINCIPAL_CHECKS] {
         },
         PrincipalCheck {
             id: "ship_island",
-            label: "Chalutier Nautilus IV & Île du Phare",
+            label: "Nautilus IV, Phare, Bouées & Props CC0",
             status: CheckStatus::Pending,
             detail: "En attente".into(),
         },
         PrincipalCheck {
             id: "sailor_camera",
-            label: "Marin (IK / Active Ragdoll) & Caméra 3D",
+            label: "Marin (IK / Active Ragdoll) & Timonerie",
             status: CheckStatus::Pending,
             detail: "En attente".into(),
         },
         PrincipalCheck {
             id: "marine_fauna",
-            label: "Écosystème Pélagique & Léviathan Abyssal",
+            label: "Écosystème, Horreur & Léviathan Abyssal",
             status: CheckStatus::Pending,
             detail: "En attente".into(),
         },
         PrincipalCheck {
             id: "audio_hud_sonar",
-            label: "Audio Spatial 3D (12 pistes) & Sonar HUD",
+            label: "Audio Spatial 3D (12 pistes) & Sonar CRT",
             status: CheckStatus::Pending,
             detail: "En attente".into(),
         },
@@ -228,6 +229,7 @@ fn init_boot_sequence_and_ui(
     #[cfg(not(target_arch = "wasm32"))] mut fonts: ResMut<Assets<Font>>,
 ) {
     let ocean_shader_handle: Handle<Shader> = asset_server.load("shaders/ocean.wesl");
+    let sky_shader_handle: Handle<Shader> = asset_server.load("shaders/sky.wesl");
     let hud_font_handle: Handle<Font> = asset_server.load("fonts/DejaVuSans.ttf");
     commands.insert_resource(MarineAudioBank::load_all(&asset_server));
 
@@ -241,7 +243,6 @@ fn init_boot_sequence_and_ui(
     #[cfg(target_arch = "wasm32")]
     let ui_font_handle: Handle<Font> = hud_font_handle.clone();
 
-    // Temporary camera so Bevy renders the loading screen from the very first frame before Stage 5 spawns MarineMainCamera
     commands.spawn((
         Name::new("LoadingBootCamera"),
         Camera3d::default(),
@@ -270,11 +271,12 @@ fn init_boot_sequence_and_ui(
         smoothed_eta_secs: 1.9,
         active_actions: [
             "Initialisation du moteur Bevy 0.20, pipeline WGPU HDR et horloge fixe 60 Hz...".into(),
-            "Préchargement asynchrone du shader océanique et de la typographie marine".into(),
+            "Préchargement parallèle des shaders WESL (océan + ciel) et des 12 pistes audio".into(),
             "Flux I/O Assets : démarrage du serveur d'assets...".into(),
         ],
         checks,
         ocean_shader_handle,
+        sky_shader_handle,
         hud_font_handle,
         _ui_font_keepalive: ui_font_handle,
     };
@@ -533,13 +535,16 @@ struct BootVerificationParams<'w, 's> {
     windows: Query<'w, 's, Entity, With<Window>>,
     boot_cam_q: Query<'w, 's, Entity, With<LoadingBootCamera>>,
     palette: Option<Res<'w, ProceduralPalette>>,
+    ext_props: Res<'w, ExternalPropsLoaded>,
     images: Res<'w, Assets<Image>>,
     std_materials: Res<'w, Assets<StandardMaterial>>,
     meshes: Res<'w, Assets<Mesh>>,
     ocean_q: Query<'w, 's, Entity, With<OceanSurfaceFollow>>,
+    sky_q: Query<'w, 's, Entity, With<SkyDomeFollow>>,
     sun_q: Query<'w, 's, Entity, With<SunMoonLight>>,
     rapier: Option<Res<'w, RapierSim>>,
     ship_q: Query<'w, 's, &'static ShipState>,
+    buoys_q: Query<'w, 's, Entity, With<FloatingSignalBuoy>>,
     ship_parts_q: Query<
         'w,
         's,
@@ -573,13 +578,22 @@ fn asset_state_counts(
     asset_server: &AssetServer,
     boot: &BootState,
     audio_bank: Option<&MarineAudioBank>,
-) -> (usize, usize, usize, bool, bool) {
-    let shader_loaded = matches!(
+) -> (usize, usize, usize, usize, bool, bool) {
+    let ocean_loaded = matches!(
         asset_server.get_load_state(&boot.ocean_shader_handle),
         Some(LoadState::Loaded)
     );
-    let shader_failed = matches!(
+    let ocean_failed = matches!(
         asset_server.get_load_state(&boot.ocean_shader_handle),
+        Some(LoadState::Failed(_))
+    );
+
+    let sky_loaded = matches!(
+        asset_server.get_load_state(&boot.sky_shader_handle),
+        Some(LoadState::Loaded)
+    );
+    let sky_failed = matches!(
+        asset_server.get_load_state(&boot.sky_shader_handle),
         Some(LoadState::Failed(_))
     );
 
@@ -604,14 +618,18 @@ fn asset_state_counts(
         }
     }
 
-    let total_tracked = 14usize; // 1 WESL shader + 1 TTF font + 12 OGG audio recordings
-    let loaded_total = usize::from(shader_loaded) + usize::from(font_loaded) + audio_loaded;
-    let failed_total = usize::from(shader_failed) + usize::from(font_failed) + audio_failed;
+    let total_tracked = 15usize; // 2 WESL shaders (ocean + sky) + 1 TTF font + 12 OGG audio recordings
+    let loaded_total =
+        usize::from(ocean_loaded) + usize::from(sky_loaded) + usize::from(font_loaded) + audio_loaded;
+    let failed_total =
+        usize::from(ocean_failed) + usize::from(sky_failed) + usize::from(font_failed) + audio_failed;
+    let both_shaders_done = (ocean_loaded || ocean_failed) && (sky_loaded || sky_failed);
     (
         loaded_total,
         failed_total,
         total_tracked,
-        shader_loaded || shader_failed,
+        audio_loaded,
+        both_shaders_done,
         font_loaded || font_failed,
     )
 }
@@ -643,27 +661,22 @@ fn advance_boot_sequence_and_checks(
     boot.elapsed_secs += real_dt;
     boot.stage_elapsed += real_dt;
 
-    // Minimum visual dwell per stage so each active action & check transition is legible without slowing real I/O
     let min_dwell = if cfg!(target_arch = "wasm32") {
         0.11
     } else {
         0.16
     };
 
-    let (assets_loaded, assets_failed, assets_total, shader_done, font_done) =
+    let (assets_loaded, assets_failed, assets_total, audio_loaded, shaders_done, font_done) =
         asset_state_counts(&asset_server, &boot, check_params.audio_bank.as_deref());
 
-    let audio_loaded = assets_loaded
-        .saturating_sub(usize::from(shader_done && !matches!(asset_server.get_load_state(&boot.ocean_shader_handle), Some(LoadState::Failed(_)))))
-        .saturating_sub(usize::from(font_done && !matches!(asset_server.get_load_state(&boot.hud_font_handle), Some(LoadState::Failed(_)))));
-
     boot.active_actions[2] = format!(
-        "Flux I/O Assets : {}/{} prêts (Audio Vorbis {}/12 • Police {} • Shader WESL {})",
+        "Flux I/O Assets : {}/{} prêts (Audio Vorbis {}/12 • Police {} • Shaders WESL {})",
         assets_loaded,
         assets_total,
         audio_loaded.min(12),
         if font_done { "OK" } else { "charg." },
-        if shader_done { "OK" } else { "charg." },
+        if shaders_done { "2/2 OK" } else { "charg." },
     );
 
     match boot.stage_idx {
@@ -686,11 +699,11 @@ fn advance_boot_sequence_and_checks(
             if !boot.stage_dispatched {
                 boot.stage_dispatched = true;
                 boot.checks[1].status = CheckStatus::Active;
-                boot.checks[1].detail = "Génération FBM & matériaux...".into();
+                boot.checks[1].detail = "Tôles rivetées PBR & cônes...".into();
                 boot.active_actions[0] =
-                    "Synthèse mathématique des 5 textures procédurales (teck, acier, granit, écailles)...".into();
+                    "Synthèse des textures procédurales (acier riveté rouillé, radar CRT, granit, teck)...".into();
                 boot.active_actions[1] =
-                    "Création des matériaux PBR marins et maillages partagés de la faune".into();
+                    "Création des matériaux PBR marins, faisceaux volumétriques et maillages faune".into();
                 commands.run_system_cached(crate::procedural_meshes::init_procedural_palette);
             } else if check_params.palette.is_some() && boot.stage_elapsed >= min_dwell {
                 let mat_count = check_params.std_materials.len();
@@ -706,27 +719,31 @@ fn advance_boot_sequence_and_checks(
             if !boot.stage_dispatched {
                 boot.stage_dispatched = true;
                 boot.checks[2].status = CheckStatus::Active;
-                boot.checks[2].detail = "Maillage clipmap & ocean.wesl...".into();
+                boot.checks[2].detail = "Clipmap, Ciel & Shaders WebGL2...".into();
                 boot.active_actions[0] =
-                    "Construction du clipmap océanique polaire (38 000 triangles, horizon 860 m)...".into();
+                    "Construction du clipmap océanique WebGL2 (860 m) et du dôme céleste crépusculaire...".into();
                 boot.active_actions[1] =
-                    "Compilation du shader de vagues Gerstner (shaders/ocean.wesl) & ombres cascadées".into();
+                    "Compilation des shaders autonomes shaders/ocean.wesl & shaders/sky.wesl (<= 3 UBO)".into();
                 commands.run_system_cached(crate::ocean::setup_ocean_and_sky);
             } else {
-                let ocean_spawned =
-                    !check_params.ocean_q.is_empty() && !check_params.sun_q.is_empty();
+                let ocean_and_sky_spawned = !check_params.ocean_q.is_empty()
+                    && !check_params.sky_q.is_empty()
+                    && !check_params.sun_q.is_empty();
                 let timed_out = boot.stage_elapsed > 4.5;
-                if ocean_spawned && (shader_done || timed_out) && boot.stage_elapsed >= min_dwell {
-                    let shader_failed = matches!(
+                if ocean_and_sky_spawned && (shaders_done || timed_out) && boot.stage_elapsed >= min_dwell {
+                    let any_shader_failed = matches!(
                         asset_server.get_load_state(&boot.ocean_shader_handle),
                         Some(LoadState::Failed(_))
+                    ) || matches!(
+                        asset_server.get_load_state(&boot.sky_shader_handle),
+                        Some(LoadState::Failed(_))
                     );
-                    if shader_failed {
+                    if any_shader_failed {
                         boot.checks[2].status = CheckStatus::Warning;
-                        boot.checks[2].detail = "Partiel • Clipmap actif (erreur WESL)".into();
+                        boot.checks[2].detail = "Partiel • Erreur chargement WESL".into();
                     } else {
                         boot.checks[2].status = CheckStatus::Passed;
-                        boot.checks[2].detail = "OK • Clipmap 860 m & ocean.wesl prêt".into();
+                        boot.checks[2].detail = "OK • Océan + Dôme Céleste WESL prêts".into();
                     }
                     advance_to_next_stage(&mut boot, 3);
                 }
@@ -757,15 +774,19 @@ fn advance_boot_sequence_and_checks(
             if !boot.stage_dispatched {
                 boot.stage_dispatched = true;
                 boot.checks[4].status = CheckStatus::Active;
-                boot.checks[4].detail = "Assemblage navire & phare...".into();
+                boot.checks[4].detail = "Timonerie acier, Phare, Bouées & CC0...".into();
                 boot.active_actions[0] =
-                    "Assemblage du chalutier Nautilus IV, timonerie, treuil abyssal et projecteur...".into();
+                    "Assemblage de la coque bicolore, timonerie rivetée vitrée, lampes sodium & cônes...".into();
                 boot.active_actions[1] =
-                    "Édification de l'Île Rocheuse, du ponton bois et du Phare tournant".into();
+                    "Déploiement du Phare volumétrique, des 7 bouées lumineuses et des props 3D CC0".into();
                 commands.run_system_cached(crate::ship::spawn_trawler_ship);
                 commands.run_system_cached(crate::ship::spawn_island_pier_and_lighthouse);
             } else {
                 let ship_ok = !check_params.ship_q.is_empty();
+                if ship_ok && !check_params.ext_props.0 {
+                    commands.run_system_cached(crate::procedural_meshes::spawn_default_external_props);
+                }
+                let buoy_count = check_params.buoys_q.iter().count();
                 let (mut wheel_ok, mut winch_ok, mut light_ok, mut beacon_ok) =
                     (false, false, false, false);
                 for (w, wi, l, b) in &check_params.ship_parts_q {
@@ -774,9 +795,18 @@ fn advance_boot_sequence_and_checks(
                     light_ok |= l.is_some();
                     beacon_ok |= b.is_some();
                 }
-                if ship_ok && wheel_ok && winch_ok && light_ok && beacon_ok && boot.stage_elapsed >= min_dwell {
+                if ship_ok
+                    && check_params.ext_props.0
+                    && wheel_ok
+                    && winch_ok
+                    && light_ok
+                    && beacon_ok
+                    && buoy_count >= 7
+                    && boot.stage_elapsed >= min_dwell
+                {
                     boot.checks[4].status = CheckStatus::Passed;
-                    boot.checks[4].detail = "OK • Nautilus IV, treuil & Phare actifs".into();
+                    boot.checks[4].detail =
+                        format!("OK • Timonerie, Phare, {buoy_count} bouées & CC0");
                     advance_to_next_stage(&mut boot, 5);
                 }
             }

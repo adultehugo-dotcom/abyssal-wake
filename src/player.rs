@@ -82,12 +82,12 @@ pub(crate) fn spawn_sailor_and_camera(
     let sailor_root = commands
         .spawn((
             Name::new("PlayerSailor"),
-            Transform::from_xyz(0.0, SHIP_DECK_Y + 0.25, -0.35),
+            Transform::from_translation(crate::ship::HELM_STAND_LOCAL_POS + Vec3::Y * 0.25),
             Visibility::Inherited,
             SailorController {
                 surface: SailorSurface::OnShipDeck,
                 steering_helm: true,
-                deck_local_pos: Vec3::new(0.0, SHIP_DECK_Y, -0.38),
+                deck_local_pos: crate::ship::HELM_STAND_LOCAL_POS,
                 deck_local_yaw: 0.0,
                 land_world_pos: Vec3::new(PIER_END.x, PIER_DECK_HEIGHT, PIER_END.y),
                 land_yaw: 0.0,
@@ -233,29 +233,33 @@ pub(crate) fn spawn_sailor_and_camera(
         leg_r_lower: lrl_e,
     });
 
-    // Main HDR Marine Camera with ACES Filmic Tonemapping, subtle Bloom, DistanceFog, and 3D Spatial Audio Listener
+    // Main HDR Marine Camera with ACES Filmic Tonemapping, Bloom, DistanceFog, and 3D Spatial Audio Listener
     commands.spawn((
         Name::new("MarineMainCamera"),
         Camera3d::default(),
+        Projection::Perspective(PerspectiveProjection {
+            far: 1600.0,
+            ..default()
+        }),
         Tonemapping::AcesFitted,
         Bloom {
-            intensity: 0.14,
+            intensity: 0.18,
             ..default()
         },
         DistanceFog {
-            color: Color::srgb(0.10, 0.14, 0.19),
-            directional_light_color: Color::srgba(0.65, 0.60, 0.52, 0.25),
-            directional_light_exponent: 24.0,
-            falloff: FogFalloff::ExponentialSquared { density: 0.0046 },
+            color: Color::srgb(0.18, 0.24, 0.31),
+            directional_light_color: Color::srgba(1.0, 0.72, 0.42, 0.35),
+            directional_light_exponent: 22.0,
+            falloff: FogFalloff::ExponentialSquared { density: 0.0028 },
         },
         SpatialListener::new(0.28),
-        Transform::from_xyz(0.0, 5.2, 11.5).looking_at(Vec3::new(0.0, 1.8, -2.0), Vec3::Y),
+        Transform::from_xyz(0.0, 5.8, 13.5).looking_at(Vec3::new(0.0, 1.9, -2.0), Vec3::Y),
         MarineCameraRig {
             mode: CameraViewMode::ThirdPerson,
-            orbit_yaw: 0.0,
-            orbit_pitch: 0.22,
-            orbit_distance: 11.5,
-            smoothed_focus: Vec3::new(0.0, 1.8, 0.0),
+            orbit_yaw: 0.16,
+            orbit_pitch: 0.25,
+            orbit_distance: 13.5,
+            smoothed_focus: Vec3::new(0.0, 1.9, 0.0),
         },
     ));
 }
@@ -282,13 +286,12 @@ fn handle_sailor_and_helm_controls(
             rig.set_mode(SailorAnimMode::IdleBrace);
             ledger.push_msg("Barre relâchée : déplacez-vous librement sur le pont (ou débarquez au ponton [B])");
         } else {
-            // Re-take helm from anywhere on deck (snaps smoothly near wheel or walks there)
             ctrl.steering_helm = true;
-            ctrl.deck_local_pos = Vec3::new(0.0, SHIP_DECK_Y, -0.38);
+            ctrl.deck_local_pos = crate::ship::HELM_STAND_LOCAL_POS;
             ctrl.deck_local_yaw = 0.0;
             rig.move_local_vel = Vec3::ZERO;
             rig.set_mode(SailorAnimMode::SteeringHelm);
-            ledger.push_msg("Poste de barre engagé : [Z/S ou Haut/Bas] Moteur, [Q/D ou Gauche/Droite] Gouvernail");
+            ledger.push_msg("Timonerie engagée : [Z/S] Moteur | [Q/D] Barre | [V] Vue Passerelle 1P/3P");
         }
     }
 

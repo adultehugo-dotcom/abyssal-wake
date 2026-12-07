@@ -2,21 +2,25 @@ import bevy_pbr::render::{
     forward_io::{Vertex, VertexOutput, FragmentOutput, decompress_vertex},
     mesh_functions,
     view_transformations::position_world_to_clip,
-    pbr_fragment::pbr_input_from_standard_material,
-    pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing},
     mesh_view_bindings::view,
 };
+@if(TONEMAP_IN_SHADER)
+import bevy_core_pipeline::tonemapping::tone_mapping;
 
 struct OceanShaderUniform {
     // (time, wave_scale, choppiness, lightning_flash)
     time_weather: vec4<f32>,
-    // (wind_dir_x, wind_dir_z, wind_speed_ms, sun_elevation)
+    // (wind_dir_x, wind_dir_z, wind_speed_ms, daylight_factor)
     wind_sun: vec4<f32>,
+    // (sun_dir_x, sun_dir_y, sun_dir_z, twilight_warmth)
+    sun_dir_warmth: vec4<f32>,
     // (ship_x, ship_z, ship_speed, ship_heading_rad)
     ship_wake: vec4<f32>,
+    // (searchlight_dir_x, searchlight_dir_z, searchlight_power, bioluminescence)
+    ship_beam_bio: vec4<f32>,
     // (disturb_x, disturb_z, disturb_strength, cloud_darkness)
     disturbance: vec4<f32>,
-    // (island_x, island_z, fog_density, rain_intensity)
+    // (island_x, island_z, fog_density, lighthouse_angle)
     island_info: vec4<f32>,
     // 6 directional Gerstner waves: (dir_x, dir_z, amplitude, wavelength)
     wave0: vec4<f32>,
@@ -27,7 +31,7 @@ struct OceanShaderUniform {
     wave5: vec4<f32>,
 }
 
-@group(constants::MATERIAL_BIND_GROUP) @binding(100)
+@group(constants::MATERIAL_BIND_GROUP) @binding(0)
 var<uniform> ocean_u: OceanShaderUniform;
 
 fn hash21(p: vec2<f32>) -> f32 {
@@ -65,7 +69,6 @@ struct GerstnerEval {
     disp: vec3<f32>,
     d_dx: vec3<f32>,
     d_dz: vec3<f32>,
-    jacobian: f32,
 }
 
 fn accum_gerstner(
@@ -111,7 +114,7 @@ fn vertex(vertex_no_morph: Vertex) -> VertexOutput {
     var out: VertexOutput;
     let vertex = decompress_vertex(vertex_no_morph, vertex_no_morph.instance_index);
     let world_from_local = mesh_functions::get_world_from_local(vertex_no_morph.instance_index);
-    var base_world = mesh_functions::mesh_position_local_to_world(world_from_local, vec4<f32>(vertex.position, 1.0));
+    let base_world = mesh_functions::mesh_position_local_to_world(world_from_local, vec4<f32>(vertex.position, 1.0));
 
     let pos_xz = base_world.xz;
     let time = ocean_u.time_weather.x;
@@ -121,13 +124,12 @@ fn vertex(vertex_no_morph: Vertex) -> VertexOutput {
     // Shoaling attenuation near the rocky lighthouse island
     let isl_delta = pos_xz - ocean_u.island_info.xy;
     let isl_dist = length(isl_delta);
-    let shoaling = clamp((isl_dist - 26.0) / 48.0, 0.30, 1.0);
+    let shoaling = clamp((isl_dist - 26.0) / 52.0, 0.28, 1.0);
 
     var eval: GerstnerEval;
     eval.disp = vec3<f32>(0.0, 0.0, 0.0);
     eval.d_dx = vec3<f32>(1.0, 0.0, 0.0);
     eval.d_dz = vec3<f32>(0.0, 0.0, 1.0);
-    eval.jacobian = 1.0;
 
     accum_gerstner(ocean_u.wave0, 0.34, 1.00, pos_xz, time, wave_scale, choppiness, shoaling, &eval);
     accum_gerstner(ocean_u.wave1, 0.32, 1.08, pos_xz, time, wave_scale, choppiness, shoaling, &eval);
@@ -147,9 +149,9 @@ fn vertex(vertex_no_morph: Vertex) -> VertexOutput {
         }
     }
 
-    // Distance fade of vertical displacement near far horizon clipmap edge
+    // Smooth vertical displacement attenuation toward far horizon clipmap edge
     let cam_dist = length(pos_xz - view.world_position.xz);
-    let horizon_fade = 1.0 - smoothstep(320.0, 780.0, cam_dist);
+    let horizon_fade = 1.0 - smoothstep(320.0, 810.0, cam_dist);
 
     let displaced_world = vec3<f32>(
         base_world.x + eval.disp.x * horizon_fade,
@@ -161,7 +163,7 @@ fn vertex(vertex_no_morph: Vertex) -> VertexOutput {
     let world_n = normalize(mix(vec3<f32>(0.0, 1.0, 0.0), raw_n, horizon_fade));
 
     let j = eval.d_dx.x * eval.d_dz.z - eval.d_dx.z * eval.d_dz.x;
-    let crest_foam = clamp(1.10 - j, 0.0, 1.0);
+    let crest_foam = clamp(1.12 - j, 0.0, 1.0);
 
     out.world_position = vec4<f32>(displaced_world, 1.0);
     out.position = position_world_to_clip(displaced_world);
@@ -180,129 +182,202 @@ fn vertex(vertex_no_morph: Vertex) -> VertexOutput {
 }
 
 @fragment
-fn fragment(
-    vertex_output: VertexOutput,
-    @builtin(front_facing) is_front: bool,
-) -> FragmentOutput {
-    var in = vertex_output;
+fn fragment(in: VertexOutput) -> FragmentOutput {
     let world_pos = in.world_position.xyz;
     let time = ocean_u.time_weather.x;
+    let wave_scale = ocean_u.time_weather.y;
+    let lightning = ocean_u.time_weather.w;
+
     let wind_dir = normalize(ocean_u.wind_sun.xy);
     let wind_speed = ocean_u.wind_sun.z;
-    let lightning = ocean_u.time_weather.w;
-    let cloud_dark = ocean_u.disturbance.w;
+    let daylight = ocean_u.wind_sun.w;
 
-    // Fine capillary wind ripples via analytical gradient of procedural FBM
-    let cam_dist = length(world_pos - view.world_position);
-    let detail_fade = 1.0 - smoothstep(18.0, 190.0, cam_dist);
+    let sun_dir = normalize(ocean_u.sun_dir_warmth.xyz);
+    let warmth = ocean_u.sun_dir_warmth.w;
+    let cloud_dark = ocean_u.disturbance.w;
+    let fog_density = ocean_u.island_info.z;
+
+    let to_cam = view.world_position.xyz - world_pos;
+    let cam_dist = length(to_cam);
+    let V = to_cam / max(cam_dist, 0.001);
+
+    // Fine capillary wind ripples via analytical FBM gradient
+    let detail_fade = 1.0 - smoothstep(22.0, 215.0, cam_dist);
     let eps = 0.14;
-    let p_uv = world_pos.xz * 0.72;
+    let p_uv = world_pos.xz * 0.75;
     let h0 = fbm_ripples(p_uv, time, wind_dir);
     let hx = fbm_ripples(p_uv + vec2<f32>(eps, 0.0), time, wind_dir) - h0;
     let hz = fbm_ripples(p_uv + vec2<f32>(0.0, eps), time, wind_dir) - h0;
-    let ripple_strength = (0.16 + clamp(wind_speed * 0.012, 0.0, 0.28)) * detail_fade;
+    let ripple_strength = (0.19 + clamp(wind_speed * 0.013, 0.0, 0.30)) * detail_fade;
 
-    let fine_n = normalize(in.world_normal + vec3<f32>(-hx / eps, 0.0, -hz / eps) * ripple_strength);
-    in.world_normal = fine_n;
+    let N = normalize(in.world_normal + vec3<f32>(-hx / eps, 0.0, -hz / eps) * ripple_strength);
+    let ndotv = clamp(dot(N, V), 0.0, 1.0);
+    let fresnel = 0.03 + 0.97 * pow(1.0 - ndotv, 4.4);
 
-    var pbr_input = pbr_input_from_standard_material(in, is_front);
-    pbr_input.N = fine_n;
-
-    let V = normalize(view.world_position - world_pos);
-    let ndotv = clamp(dot(fine_n, V), 0.0, 1.0);
-    let fresnel = pow(1.0 - ndotv, 4.2);
-
-    // Deep abyssal ink-blue vs shallow coastal turquoise around the island
+    // 1. Water body volume color (deep abyssal blue-petrol -> luminous coastal jade near island)
     let isl_dist = length(world_pos.xz - ocean_u.island_info.xy);
-    let coastal_factor = 1.0 - smoothstep(26.0, 74.0, isl_dist);
-    let abyss_color = mix(
-        vec3<f32>(0.016, 0.052, 0.082),
-        vec3<f32>(0.010, 0.028, 0.048),
-        cloud_dark
+    let coastal_factor = 1.0 - smoothstep(28.0, 86.0, isl_dist);
+
+    let night_deep = vec3<f32>(0.010, 0.028, 0.046);
+    let day_deep = vec3<f32>(0.026, 0.095, 0.145);
+    let deep_body = mix(night_deep, day_deep, 0.22 + daylight * 0.78) * (1.0 - cloud_dark * 0.38);
+
+    let coastal_body = mix(vec3<f32>(0.024, 0.088, 0.105), vec3<f32>(0.055, 0.24, 0.26), 0.25 + daylight * 0.75)
+        * (1.0 - cloud_dark * 0.32);
+
+    var water_col = mix(deep_body, coastal_body, coastal_factor);
+
+    // 2. Subsurface Scattering (SSS) emerald-turquoise glow through elevated thin wave crests
+    let primary_light_dir = select(
+        normalize(vec3<f32>(-sun_dir.x, max(-sun_dir.y + 0.28, 0.22), -sun_dir.z)),
+        normalize(vec3<f32>(sun_dir.x, max(sun_dir.y, 0.06), sun_dir.z)),
+        sun_dir.y > -0.06
     );
-    let coastal_color = vec3<f32>(0.035, 0.145, 0.162) * (1.0 - cloud_dark * 0.45);
-    var water_albedo = mix(abyss_color, coastal_color, coastal_factor);
+    let is_sun_up = smoothstep(-0.08, 0.08, sun_dir.y);
 
-    // Subsurface Scattering (SSS) emerald-jade translucency through thin elevated wave crests
-    let wave_h = world_pos.y;
-    let crest_thinness = clamp((wave_h + 0.35) / max(1.2, ocean_u.time_weather.y * 1.65), 0.0, 1.0);
-    let sun_dir = normalize(vec3<f32>(-0.55, max(ocean_u.wind_sun.w, 0.08), -0.48));
-    let back_scatter = pow(clamp(dot(V, -sun_dir + fine_n * 0.52), 0.0, 1.0), 3.2);
-    let up_scatter = clamp(fine_n.y, 0.0, 1.0) * crest_thinness;
-    let sss_tint = vec3<f32>(0.04, 0.28, 0.26) * (back_scatter * 0.90 + up_scatter * 0.42) * (1.0 - cloud_dark * 0.35);
-    water_albedo += sss_tint;
+    let crest_h = clamp((world_pos.y + 0.35) / max(1.15, wave_scale * 1.55), 0.0, 1.0);
+    let back_lit = pow(clamp(dot(V, -primary_light_dir + N * 0.48), 0.0, 1.0), 3.0);
+    let sss_hue = mix(vec3<f32>(0.03, 0.18, 0.22), vec3<f32>(0.07, 0.42, 0.36), is_sun_up);
+    water_col += sss_hue * (back_lit * 0.95 + crest_h * 0.36) * (0.35 + daylight * 0.75) * (1.0 - cloud_dark * 0.30);
 
-    // Sky reflection tint modulated by Fresnel & lightning flashes
-    let sky_slate = mix(
-        vec3<f32>(0.24, 0.34, 0.44),
-        vec3<f32>(0.085, 0.125, 0.175),
-        cloud_dark
-    ) + vec3<f32>(0.65, 0.74, 0.92) * lightning * 0.85;
-    water_albedo = mix(water_albedo, sky_slate * 0.72, fresnel * 0.76);
+    // 3. Analytical Sky Reflection matching SkyDome directional horizon & zenith
+    let R = reflect(-V, N);
+    let r_elev = clamp(R.y, 0.0, 1.0);
+    let sky_zen = mix(
+        mix(vec3<f32>(0.015, 0.032, 0.058), vec3<f32>(0.11, 0.24, 0.38), daylight),
+        vec3<f32>(0.055, 0.12, 0.20),
+        warmth * 0.65
+    );
+    let sky_hor_base = mix(
+        mix(vec3<f32>(0.035, 0.068, 0.10), vec3<f32>(0.38, 0.52, 0.62), daylight),
+        vec3<f32>(0.18, 0.27, 0.35),
+        warmth * 0.55
+    );
+    let refl_az = clamp(dot(normalize(vec2<f32>(R.x, R.z)), normalize(vec2<f32>(sun_dir.x, sun_dir.z))), 0.0, 1.0);
+    let warm_refl = mix(vec3<f32>(0.90, 0.38, 0.14), vec3<f32>(1.10, 0.70, 0.30), refl_az)
+        * pow(refl_az, 2.2) * warmth * exp(-r_elev * 4.5) * (1.1 - cloud_dark * 0.5);
+    let refl_sky = mix(sky_hor_base + warm_refl, sky_zen, pow(r_elev, 0.55))
+        + vec3<f32>(0.65, 0.78, 0.98) * lightning * 0.90;
 
-    // Foam: 1) Breaking Jacobian crests, 2) Ship bow/stern wake, 3) Island coastal surf
+    water_col = mix(water_col, refl_sky, clamp(fresnel * 0.88, 0.05, 0.92));
+
+    // 4. Shimmering Sun / Moon Specular Glitter Path across the waves
+    let H = normalize(primary_light_dir + V);
+    let ndoth = clamp(dot(N, H), 0.0, 1.0);
+    let spec_sharp = pow(ndoth, 220.0) * 3.4;
+    let spec_broad = pow(ndoth, 28.0) * 0.42;
+    let sun_spec_col = mix(vec3<f32>(1.15, 0.98, 0.84), vec3<f32>(1.35, 0.68, 0.26), warmth);
+    let moon_spec_col = vec3<f32>(0.42, 0.58, 0.78);
+    let spec_tint = mix(moon_spec_col, sun_spec_col, is_sun_up);
+    water_col += spec_tint * (spec_sharp + spec_broad) * (1.0 - cloud_dark * 0.68);
+
+    // 5. Dynamic Artificial Maritime Lights reflecting directly on water waves:
+    // 5a. Ship Bow Searchlight cone reflection on the sea ahead
+    let ship_pos = ocean_u.ship_wake.xy;
+    let beam_dir = normalize(ocean_u.ship_beam_bio.xy + vec2<f32>(0.0001, 0.0001));
+    let beam_power = ocean_u.ship_beam_bio.z;
+    let rel_ship = world_pos.xz - ship_pos;
+    let dist_ship = length(rel_ship);
+    if beam_power > 0.02 && dist_ship > 3.0 && dist_ship < 145.0 {
+        let dir_from_ship = rel_ship / dist_ship;
+        let cone_align = clamp(dot(dir_from_ship, beam_dir), 0.0, 1.0);
+        let cone_mask = smoothstep(0.84, 0.985, cone_align) * (1.0 - dist_ship / 145.0);
+        let ripple_glint = 0.45 + 1.35 * pow(clamp(dot(N, normalize(vec3<f32>(-dir_from_ship.x, 0.45, -dir_from_ship.y) + V)), 0.0, 1.0), 14.0);
+        water_col += vec3<f32>(0.95, 0.88, 0.68) * cone_mask * beam_power * ripple_glint * 0.85;
+    }
+
+    // 5b. Rotating Island Lighthouse beam sweeping across the dark swells
+    let lh_angle = ocean_u.island_info.w;
+    let lh_dir = vec2<f32>(cos(lh_angle), sin(lh_angle));
+    if isl_dist > 18.0 && isl_dist < 285.0 {
+        let dir_from_isl = (world_pos.xz - ocean_u.island_info.xy) / isl_dist;
+        let lh_align = clamp(dot(dir_from_isl, lh_dir), 0.0, 1.0);
+        let lh_cone = smoothstep(0.92, 0.996, lh_align) * (1.0 - isl_dist / 285.0);
+        water_col += vec3<f32>(1.05, 0.84, 0.42) * lh_cone * 0.72;
+    }
+
+    // 6. Sea Foam: Breaking Jacobian crests + Ship hull ring & Kelvin V-wake + Island surf + Bioluminescence
     var jacobian_foam = 0.0;
     @if(VERTEX_COLORS) {
         jacobian_foam = in.color.r;
     }
     let foam_noise = fbm_ripples(world_pos.xz * 1.45 + vec2<f32>(3.1, -2.7), time * 0.6, wind_dir);
-    let crest_mask = smoothstep(0.24, 0.72, jacobian_foam * (0.65 + foam_noise * 0.75))
-        * clamp(ocean_u.time_weather.y * 0.65, 0.15, 1.25);
+    let crest_mask = smoothstep(0.22, 0.70, jacobian_foam * (0.68 + foam_noise * 0.75))
+        * clamp(wave_scale * 0.68, 0.16, 1.25);
 
-    // Ship Kelvin/turbulent wake trail behind the hull
-    let ship_pos = ocean_u.ship_wake.xy;
     let ship_spd = ocean_u.ship_wake.z;
     let heading = ocean_u.ship_wake.w;
     let fwd = vec2<f32>(sin(heading), cos(heading));
     let right = vec2<f32>(fwd.y, -fwd.x);
-    let rel = world_pos.xz - ship_pos;
-    let along = dot(rel, -fwd); // positive behind stern
-    let across = abs(dot(rel, right));
+    let along = dot(rel_ship, -fwd);
+    let across = abs(dot(rel_ship, right));
 
     var wake_foam = 0.0;
-    // Hull perimeter splash ring
-    let hull_ellip = length(vec2<f32>(dot(rel, right) / 3.4, dot(rel, fwd) / 9.2));
-    if hull_ellip > 0.82 && hull_ellip < 1.38 {
-        let ring = 1.0 - abs(hull_ellip - 1.08) / 0.30;
-        wake_foam += clamp(ring, 0.0, 1.0) * (0.35 + clamp(ship_spd * 0.12, 0.0, 0.65)) * foam_noise;
+    let hull_ellip = length(vec2<f32>(dot(rel_ship, right) / 3.45, dot(rel_ship, fwd) / 9.3));
+    if hull_ellip > 0.80 && hull_ellip < 1.42 {
+        let ring = 1.0 - abs(hull_ellip - 1.08) / 0.32;
+        wake_foam += clamp(ring, 0.0, 1.0) * (0.38 + clamp(ship_spd * 0.14, 0.0, 0.65)) * (0.35 + 0.65 * foam_noise);
     }
-    // Trailing V-wake behind stern
-    if along > 2.0 && along < 58.0 && ship_spd > 0.4 {
-        let half_w = 1.8 + along * 0.16;
+    if along > 1.8 && along < 64.0 && ship_spd > 0.3 {
+        let half_w = 1.85 + along * 0.165;
         if across < half_w {
-            let edge = 1.0 - smoothstep(half_w * 0.45, half_w, across);
-            let decay = 1.0 - along / 58.0;
-            wake_foam += edge * decay * clamp(ship_spd / 7.5, 0.0, 1.0) * (0.45 + 0.55 * foam_noise);
+            let edge = 1.0 - smoothstep(half_w * 0.42, half_w, across);
+            let decay = 1.0 - along / 64.0;
+            wake_foam += edge * decay * clamp(ship_spd / 7.0, 0.0, 1.0) * (0.45 + 0.55 * foam_noise);
         }
     }
 
-    // Island shoreline breaking surf
+    // Island shoreline breaking surf rings
     var surf_foam = 0.0;
-    if isl_dist > 28.0 && isl_dist < 56.0 {
+    if isl_dist > 26.0 && isl_dist < 58.0 {
         let surf_band = sin(isl_dist * 0.75 + time * 2.6) * 0.5 + 0.5;
-        let band_env = 1.0 - abs(isl_dist - 42.0) / 14.0;
-        surf_foam = clamp(band_env, 0.0, 1.0) * smoothstep(0.45, 0.88, surf_band * foam_noise * 1.45) * 0.75;
+        let band_env = 1.0 - abs(isl_dist - 42.0) / 16.0;
+        surf_foam = clamp(band_env, 0.0, 1.0) * smoothstep(0.40, 0.85, surf_band * foam_noise * 1.5) * 0.82;
     }
 
-    // Leviathan breach foam
+    // Leviathan breach turbulent froth
     var breach_foam = 0.0;
     if ocean_u.disturbance.z > 0.05 {
         let d_b = length(world_pos.xz - ocean_u.disturbance.xy);
-        if d_b < 18.0 {
-            breach_foam = (1.0 - d_b / 18.0) * clamp(ocean_u.disturbance.z * 0.45, 0.0, 0.95) * (0.5 + 0.5 * foam_noise);
+        if d_b < 20.0 {
+            breach_foam = (1.0 - d_b / 20.0) * clamp(ocean_u.disturbance.z * 0.48, 0.0, 0.95) * (0.5 + 0.5 * foam_noise);
         }
     }
 
     let total_foam = clamp(crest_mask + wake_foam + surf_foam + breach_foam, 0.0, 1.0);
-    let foam_albedo = vec3<f32>(0.76, 0.82, 0.86) * (1.0 - cloud_dark * 0.35 + lightning * 0.5);
+    let foam_lit = mix(
+        vec3<f32>(0.24, 0.32, 0.38),
+        mix(vec3<f32>(0.82, 0.87, 0.90), vec3<f32>(0.94, 0.78, 0.64), warmth * 0.55),
+        0.22 + daylight * 0.78
+    ) * (1.0 - cloud_dark * 0.30) + vec3<f32>(0.55, 0.65, 0.85) * lightning * 0.6;
 
-    pbr_input.material.base_color = vec4<f32>(mix(water_albedo, foam_albedo, total_foam), 1.0);
-    pbr_input.material.perceptual_roughness = mix(0.065 + ocean_u.island_info.w * 0.05, 0.68, total_foam);
-    pbr_input.material.metallic = 0.02;
-    pbr_input.material.reflectance = mix(0.62, 0.22, total_foam);
+    water_col = mix(water_col, foam_lit, total_foam * 0.88);
+
+    // Eerie abyssal bioluminescence in wake, breach froth & deep trench swells at dusk/night!
+    let bio = ocean_u.ship_beam_bio.w;
+    if bio > 0.01 {
+        let trench_glow = smoothstep(145.0, 25.0, length(world_pos.xz - vec2<f32>(-210.0, -195.0)));
+        let bio_mask = clamp((wake_foam * 0.85 + breach_foam * 1.4 + crest_mask * trench_glow * 0.9), 0.0, 1.0);
+        water_col += vec3<f32>(0.08, 0.82, 0.68) * bio_mask * bio * (1.0 - daylight * 0.65);
+    }
+
+    // 7. Seamless Directional Exponential-Squared Horizon Fog matching SkyDome horizon!
+    let view_az = clamp(dot(normalize(vec2<f32>(-V.x, -V.z)), normalize(vec2<f32>(sun_dir.x, sun_dir.z))), 0.0, 1.0);
+    let fog_warm = mix(vec3<f32>(0.90, 0.38, 0.14), vec3<f32>(1.05, 0.68, 0.28), view_az)
+        * pow(view_az, 2.2) * warmth * (1.15 - cloud_dark * 0.55);
+    let fog_horizon_col = (sky_hor_base + fog_warm) + vec3<f32>(0.45, 0.54, 0.72) * lightning * 0.65;
+
+    let eff_fog_d = fog_density * cam_dist;
+    let exp_fog = 1.0 - exp(-(eff_fog_d * eff_fog_d));
+    let edge_blend = smoothstep(540.0, 845.0, cam_dist);
+    let final_fog = clamp(max(exp_fog, edge_blend), 0.0, 1.0);
+
+    var out_col = vec4<f32>(mix(water_col, fog_horizon_col, final_fog), 1.0);
+
+    @if(TONEMAP_IN_SHADER)
+    out_col = tone_mapping(out_col, view.color_grading);
 
     var out: FragmentOutput;
-    out.color = apply_pbr_lighting(pbr_input);
-    out.color = main_pass_post_lighting_processing(pbr_input, out.color);
+    out.color = out_col;
     return out;
 }
